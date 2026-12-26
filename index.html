@@ -1,0 +1,3728 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PROTOCOL // 00 — 逆向终端增量协议</title>
+  <style>
+    :root {
+      --bg: #05080b;
+      --bg-panel: rgba(9, 15, 20, 0.86);
+      --bg-panel-hover: rgba(14, 24, 31, 0.94);
+      --accent: #00ff9c;
+      --accent-dim: #68cfa4;
+      --accent-muted: #2d6650;
+      --accent-glow: rgba(0, 255, 156, 0.52);
+      --accent-shadow: rgba(0, 255, 156, 0.16);
+      --border: rgba(0, 255, 156, 0.28);
+      --border-strong: rgba(0, 255, 156, 0.62);
+      --stage-radial: rgba(0, 82, 50, 0.22);
+      --text: #e6f7ef;
+      --text-dim: #7ea394;
+      --danger: #ff4769;
+      --warn: #ffb82e;
+      --cyan: #3ee4ff;
+      --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', 'SFMono-Regular', ui-monospace, monospace;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+
+    body.theme-amber {
+      --accent: #ffb82e;
+      --accent-dim: #d8a94e;
+      --accent-muted: #6b501b;
+      --accent-glow: rgba(255, 184, 46, 0.52);
+      --accent-shadow: rgba(255, 184, 46, 0.17);
+      --border: rgba(255, 184, 46, 0.30);
+      --border-strong: rgba(255, 184, 46, 0.68);
+      --stage-radial: rgba(105, 66, 8, 0.24);
+      --text: #fff5e3;
+      --text-dim: #b59a6a;
+    }
+
+    body.theme-crimson {
+      --accent: #ff3b5c;
+      --accent-dim: #dc6b7f;
+      --accent-muted: #6b1d2c;
+      --accent-glow: rgba(255, 59, 92, 0.58);
+      --accent-shadow: rgba(255, 59, 92, 0.20);
+      --border: rgba(255, 59, 92, 0.34);
+      --border-strong: rgba(255, 59, 92, 0.72);
+      --stage-radial: rgba(112, 10, 32, 0.28);
+      --text: #ffe9ee;
+      --text-dim: #b67582;
+    }
+
+    body.theme-white {
+      --bg: #030406;
+      --bg-panel: rgba(10, 12, 16, 0.90);
+      --bg-panel-hover: rgba(18, 22, 28, 0.95);
+      --accent: #f4f8ff;
+      --accent-dim: #aeb8c7;
+      --accent-muted: #464f5e;
+      --accent-glow: rgba(244, 248, 255, 0.65);
+      --accent-shadow: rgba(220, 235, 255, 0.16);
+      --border: rgba(244, 248, 255, 0.26);
+      --border-strong: rgba(244, 248, 255, 0.72);
+      --stage-radial: rgba(140, 160, 190, 0.12);
+      --text: #f5f8fc;
+      --text-dim: #8a95a8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html {
+      scroll-padding-top: 62px;
+    }
+
+    html, body {
+      min-height: 100%;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+      transition: background-color 0.6s ease, color 0.4s ease;
+    }
+
+    body {
+      background-image: radial-gradient(ellipse at 50% 18%, var(--stage-radial), transparent 68%);
+    }
+
+    /* Fullscreen Canvas Backdrop */
+    #bgCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      transition: opacity 0.8s ease;
+    }
+
+    /* CRT Scanlines */
+    #crtOverlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 90;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.16) 0px,
+          rgba(0, 0, 0, 0.16) 1px,
+          transparent 1px,
+          transparent 4px
+        ),
+        radial-gradient(ellipse at center, transparent 62%, rgba(0, 0, 0, 0.50) 100%);
+      opacity: 0.28;
+      transition: opacity 0.6s ease;
+    }
+
+    body.no-fx #crtOverlay { opacity: 0 !important; }
+
+    /* Main Shell */
+    .shell {
+      position: relative;
+      z-index: 10;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 14px 16px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 100vh;
+    }
+
+    /* Top Bar */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      backdrop-filter: blur(8px);
+      transition: opacity 0.6s ease, transform 0.6s ease, border-color 0.4s ease;
+    }
+
+    .brand {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      min-width: 0;
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+      animation: pulse 1.8s infinite ease-in-out;
+      flex-shrink: 0;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.8); }
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      border: 1px solid var(--border);
+      color: var(--accent-dim);
+      background: rgba(255, 255, 255, 0.03);
+      white-space: nowrap;
+    }
+
+    .pill.accent {
+      color: var(--accent);
+      border-color: var(--border-strong);
+      background: var(--accent-shadow);
+    }
+
+    .top-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-mini {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .btn-mini:hover {
+      color: var(--accent);
+      border-color: var(--accent);
+      background: var(--accent-shadow);
+    }
+
+    /* Hero Counter Monitor */
+    .hero-card {
+      position: relative;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 22px 20px 20px;
+      box-shadow: inset 0 0 48px rgba(0, 0, 0, 0.75), 0 0 28px var(--accent-shadow);
+      backdrop-filter: blur(8px);
+      overflow: hidden;
+      transition: all 0.5s ease;
+    }
+
+    .hero-card.ring0-void {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      margin: auto 0;
+      padding: 48px 16px;
+    }
+
+    .corner {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-color: var(--accent);
+      opacity: 0.72;
+      pointer-events: none;
+      transition: opacity 0.6s ease, border-color 0.4s ease;
+    }
+    .c-tl { top: 8px; left: 8px; border-top: 2px solid; border-left: 2px solid; }
+    .c-tr { top: 8px; right: 8px; border-top: 2px solid; border-right: 2px solid; }
+    .c-bl { bottom: 8px; left: 8px; border-bottom: 2px solid; border-left: 2px solid; }
+    .c-br { bottom: 8px; right: 8px; border-bottom: 2px solid; border-right: 2px solid; }
+
+    /* Digit Milestone Strip */
+    .digit-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      margin-bottom: 14px;
+      transition: opacity 0.5s ease;
+    }
+
+    .d-pip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: var(--text-dim);
+      opacity: 0.55;
+      transition: all 0.3s ease;
+    }
+
+    .d-pip.cleared {
+      text-decoration: line-through;
+      opacity: 0.32;
+      border-color: transparent;
+    }
+
+    .d-pip.active {
+      opacity: 1;
+      color: var(--accent);
+      border-color: var(--accent);
+      background: var(--accent-shadow);
+      box-shadow: 0 0 10px var(--accent-shadow);
+      font-weight: 700;
+    }
+
+    .counter-wrap {
+      text-align: center;
+      position: relative;
+      padding: 4px 0 10px;
+    }
+
+    .counter-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      color: var(--accent-dim);
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    .counter-value {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: clamp(2.15rem, 7.2vw, 4.75rem);
+      line-height: 1.05;
+      letter-spacing: 0.04em;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+      text-shadow: 0 0 14px var(--accent-glow), 0 0 38px var(--accent-shadow);
+      user-select: none;
+      transition: color 0.4s ease, text-shadow 0.4s ease;
+    }
+
+    .counter-value.hex-mode {
+      letter-spacing: 0.08em;
+      color: var(--cyan);
+      text-shadow: 0 0 18px rgba(62, 228, 255, 0.7);
+    }
+
+    /* Living 00 Eyes Easter Egg */
+    .zero-eyes-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      padding: 6px;
+    }
+
+    .zero-eyes-svg {
+      display: block;
+      overflow: visible;
+      filter: drop-shadow(0 0 10px rgba(244, 248, 255, 0.55)) drop-shadow(0 0 24px rgba(220, 235, 255, 0.22));
+      transition: transform 0.18s ease;
+    }
+
+    .zero-eyes-wrap:hover .zero-eyes-svg {
+      transform: scale(1.025);
+    }
+
+    .zero-eyes-svg.poked {
+      animation: glitchHit 0.16s ease-out;
+    }
+
+    .zero-pupil {
+      transition: r 0.14s ease;
+    }
+
+    .btn-ghost-cert {
+      margin-top: 10px;
+      background: transparent;
+      border: 1px solid rgba(244, 248, 255, 0.22);
+      color: rgba(244, 248, 255, 0.55);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 5px 12px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .btn-ghost-cert:hover {
+      color: #ffffff;
+      border-color: rgba(244, 248, 255, 0.65);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    @keyframes clickPulse {
+      0% { transform: scale(1); }
+      45% { transform: scale(1.014); }
+      100% { transform: scale(1); }
+    }
+
+    @keyframes glitchHit {
+      0% { transform: translate(0, 0); text-shadow: -2px 0 #ff2a55, 2px 0 #00f0ff; }
+      50% { transform: translate(-1px, 1px); text-shadow: 2px 0 #ff2a55, -2px 0 #00f0ff; }
+      100% { transform: translate(0, 0); }
+    }
+
+    @keyframes shatterShake {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-4px, 2px); }
+      45% { transform: translate(4px, -2px); }
+      75% { transform: translate(-2px, 1px); }
+    }
+
+    .click-pulsing { animation: clickPulse 0.1s ease-out; }
+    .glitching { animation: glitchHit 0.18s ease-out; }
+    .shattering { animation: shatterShake 0.34s ease-out; }
+
+    /* Progress Bar */
+    .ring-progress-wrap {
+      max-width: 520px;
+      margin: 12px auto 0;
+    }
+
+    .ring-progress-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-bottom: 5px;
+    }
+
+    .bar-track {
+      height: 6px;
+      background: rgba(255, 255, 255, 0.07);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent-glow);
+      transition: width 0.15s linear, background-color 0.4s ease;
+    }
+
+    /* Telemetry Grid */
+    .telemetry-bar {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      transition: opacity 0.5s ease;
+    }
+
+    .tele-item {
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+
+    .tele-k {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-bottom: 3px;
+    }
+
+    .tele-v {
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tele-v.hex-color { color: var(--cyan); }
+    .tele-v.accent-color { color: var(--accent); }
+    .tele-v.danger-color { color: var(--danger); }
+
+    /* Primary Overwrite Button */
+    .primary-action-row {
+      margin-top: 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-primary {
+      position: relative;
+      width: 100%;
+      max-width: 440px;
+      padding: 14px 22px;
+      border-radius: 7px;
+      border: 1.5px solid var(--accent);
+      background: var(--accent-shadow);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+      box-shadow: 0 0 20px var(--accent-shadow);
+      transition: transform 0.07s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+      user-select: none;
+    }
+
+    .btn-primary:hover {
+      background: rgba(255, 255, 255, 0.09);
+      box-shadow: 0 0 28px var(--accent-glow);
+    }
+
+    .btn-primary:active {
+      transform: scale(0.985);
+    }
+
+    .btn-primary.final-prompt {
+      max-width: 320px;
+      background: rgba(255, 255, 255, 0.06);
+      letter-spacing: 0.14em;
+      animation: pulseBorder 2.2s infinite ease-in-out;
+    }
+
+    @keyframes pulseBorder {
+      0%, 100% { box-shadow: 0 0 18px rgba(255, 255, 255, 0.25); }
+      50% { box-shadow: 0 0 36px rgba(255, 255, 255, 0.55); }
+    }
+
+    .hotkey-hint {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    /* Main Content 2-Column Layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1.2fr 0.95fr;
+      gap: 14px;
+      align-items: start;
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    /* Panel Card */
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 14px;
+      backdrop-filter: blur(8px);
+      transition: opacity 0.5s ease, transform 0.5s ease, border-color 0.4s ease;
+    }
+
+    .panel.hidden-stage {
+      display: none !important;
+    }
+
+    .panel.purged-out {
+      opacity: 0;
+      transform: scale(0.96);
+      pointer-events: none;
+      max-height: 0;
+      padding: 0;
+      margin: 0;
+      border-width: 0;
+      overflow: hidden;
+    }
+
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .panel-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .buy-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+
+    .buy-toggle button {
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+
+    .buy-toggle button.active {
+      background: var(--accent);
+      color: #05080b;
+      font-weight: 700;
+    }
+
+    /* Module Rows */
+    .mod-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .mod-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 11px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.02);
+      transition: all 0.16s ease;
+    }
+
+    .mod-card.affordable {
+      border-color: var(--border-strong);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .mod-card.low-impact {
+      opacity: 0.72;
+      border-color: rgba(255, 255, 255, 0.07);
+      background: rgba(255, 255, 255, 0.012);
+    }
+
+    .mod-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 3px;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+
+    .mod-tag.tag-new {
+      background: rgba(62, 228, 255, 0.16);
+      color: var(--cyan);
+      border: 1px solid rgba(62, 228, 255, 0.45);
+    }
+
+    .mod-tag.tag-core {
+      background: var(--accent-shadow);
+      color: var(--accent);
+      border: 1px solid var(--border-strong);
+    }
+
+    .mod-tag.tag-buff {
+      background: rgba(176, 132, 255, 0.14);
+      color: #c8a6ff;
+      border: 1px solid rgba(176, 132, 255, 0.45);
+    }
+
+    .mod-tag.tag-low {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-dim);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .mod-info { min-width: 0; flex: 1; }
+
+    .mod-name {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .mod-lvl {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent);
+      background: var(--accent-shadow);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .mod-desc {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-top: 3px;
+      line-height: 1.35;
+    }
+
+    .mod-btn {
+      flex-shrink: 0;
+      min-width: 112px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.35;
+      text-align: center;
+      cursor: not-allowed;
+      user-select: none;
+      transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+    }
+
+    .mod-btn.can-buy {
+      border-color: var(--accent);
+      background: var(--accent-shadow);
+      color: var(--accent);
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    .mod-btn.can-buy:hover {
+      background: var(--accent);
+      color: #05080b;
+    }
+
+    .mod-btn.can-buy:active {
+      transform: scale(0.96);
+    }
+
+    .mod-btn.can-buy.low-impact-btn {
+      border-color: var(--border);
+      background: rgba(255, 255, 255, 0.045);
+      color: var(--accent-dim);
+      font-weight: 600;
+      opacity: 0.92;
+    }
+
+    .mod-btn.can-buy.low-impact-btn:hover {
+      border-color: var(--accent);
+      background: var(--accent-shadow);
+      color: var(--accent);
+      opacity: 1;
+    }
+
+    /* Sticky Scroll HUD */
+    #stickyHud {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 65;
+      padding: 8px 16px;
+      background: rgba(6, 10, 14, 0.94);
+      border-bottom: 1px solid var(--border-strong);
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7), 0 0 18px var(--accent-shadow);
+      backdrop-filter: blur(10px);
+      transform: translateY(-110%);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.22s ease, opacity 0.22s ease;
+    }
+
+    #stickyHud.visible {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .sticky-inner {
+      max-width: 1048px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-family: var(--font-mono);
+    }
+
+    .sticky-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sticky-id {
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--accent);
+      text-shadow: 0 0 10px var(--accent-glow);
+      letter-spacing: 0.04em;
+    }
+
+    .sticky-btn {
+      padding: 6px 14px;
+      border-radius: 5px;
+      border: 1px solid var(--accent);
+      background: var(--accent-shadow);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.14s ease, color 0.14s ease, transform 0.06s ease;
+    }
+
+    .sticky-btn:hover {
+      background: var(--accent);
+      color: #05080b;
+    }
+
+    .sticky-btn:active { transform: scale(0.96); }
+
+    .mod-btn.maxed {
+      border-color: rgba(255, 255, 255, 0.12);
+      color: var(--accent-dim);
+      background: transparent;
+      cursor: default;
+    }
+
+    /* Active Protocols */
+    .proto-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .proto-card {
+      padding: 10px 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+    }
+
+    .proto-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .proto-name {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .proto-btn {
+      padding: 6px 12px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      cursor: not-allowed;
+      transition: all 0.15s ease;
+    }
+
+    .proto-btn.ready {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #05080b;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 0 18px var(--accent-glow);
+    }
+
+    .proto-btn.ready:hover {
+      filter: brightness(1.12);
+      transform: translateY(-1px);
+    }
+
+    /* Kernel Reboot Box */
+    .reboot-banner {
+      padding: 12px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: linear-gradient(135deg, var(--accent-shadow), rgba(255, 255, 255, 0.02));
+      margin-bottom: 12px;
+    }
+
+    .reboot-stats {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      margin-bottom: 10px;
+    }
+
+    .reboot-btn {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--accent);
+      background: var(--accent-shadow);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .reboot-btn:hover:not(:disabled) {
+      background: var(--accent);
+      color: #05080b;
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+
+    .reboot-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* Self-Purge Panel (Ring 0) */
+    .purge-panel {
+      max-width: 560px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .purge-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 7px;
+      border: 1px solid rgba(244, 248, 255, 0.25);
+      background: rgba(255, 255, 255, 0.03);
+      margin-bottom: 8px;
+      transition: all 0.2s ease;
+    }
+
+    .purge-item:hover {
+      border-color: #ffffff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .purge-btn {
+      padding: 7px 14px;
+      border-radius: 5px;
+      border: 1px solid #ffffff;
+      background: rgba(255, 255, 255, 0.1);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .purge-btn:hover {
+      background: #ffffff;
+      color: #030406;
+    }
+
+    /* Terminal Log */
+    .log-feed {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      max-height: 230px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-right: 4px;
+    }
+
+    .log-feed::-webkit-scrollbar { width: 5px; }
+    .log-feed::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .log-entry {
+      color: var(--text-dim);
+      border-left: 2px solid transparent;
+      padding-left: 7px;
+    }
+
+    .log-entry.important {
+      color: var(--accent);
+      border-left-color: var(--accent);
+    }
+
+    .log-entry.warn {
+      color: var(--warn);
+      border-left-color: var(--warn);
+    }
+
+    .log-entry.danger {
+      color: var(--danger);
+      border-left-color: var(--danger);
+    }
+
+    .log-time {
+      opacity: 0.5;
+      margin-right: 6px;
+    }
+
+    /* Toast Notification */
+    #toastWrap {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 120;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+      width: min(92vw, 440px);
+    }
+
+    .toast {
+      background: rgba(6, 10, 14, 0.94);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      padding: 10px 14px;
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      text-align: center;
+      box-shadow: 0 0 24px var(--accent-shadow);
+      animation: toastIn 0.25s ease-out;
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Modal Backdrop */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(2, 5, 8, 0.86);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow-y: auto;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal-box {
+      width: 100%;
+      max-width: 620px;
+      background: #080e13;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 22px;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.9), 0 0 28px var(--accent-shadow);
+      position: relative;
+    }
+
+    .modal-title {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--accent);
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+
+    .modal-sub {
+      font-size: 13px;
+      color: var(--text-dim);
+      line-height: 1.55;
+      margin-bottom: 16px;
+    }
+
+    .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .mode-card {
+      padding: 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .mode-card.recommended {
+      border-color: var(--accent);
+      background: rgba(0, 255, 156, 0.05);
+    }
+
+    .mode-card h3 {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      color: var(--text);
+      margin-bottom: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .mode-card p {
+      font-size: 12px;
+      color: var(--text-dim);
+      line-height: 1.5;
+    }
+
+    .mode-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent-dim);
+      margin-top: 8px;
+    }
+
+    .save-textarea {
+      width: 100%;
+      min-height: 78px;
+      background: #04070a;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 8px;
+      resize: vertical;
+      margin: 8px 0;
+    }
+
+    .cert-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin: 16px 0;
+    }
+
+    .cert-stat {
+      padding: 10px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .cert-stat .k { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+    .cert-stat .v { font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 3px; }
+
+    /* Mobile Responsive */
+    @media (max-width: 780px) {
+      .workspace { grid-template-columns: 1fr; }
+      .telemetry-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .mode-grid { grid-template-columns: 1fr; }
+      .hero-card { padding: 16px 14px; }
+      .shell { padding: 10px 10px 28px; }
+      .modal-box { padding: 18px 14px; }
+      .modal-title { font-size: 16px; }
+      .btn-mini { min-height: 36px; padding: 7px 11px; }
+      .sticky-btn { min-height: 36px; padding: 7px 14px; }
+      .purge-btn { min-height: 38px; padding: 8px 15px; }
+      .btn-ghost-cert { min-height: 36px; padding: 7px 14px; }
+      .mod-btn { min-width: 96px; min-height: 44px; padding: 8px 8px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="bgCanvas"></canvas>
+  <div id="crtOverlay"></div>
+  <div id="toastWrap"></div>
+
+  <!-- Sticky Scroll Telemetry HUD -->
+  <div id="stickyHud" aria-hidden="true">
+    <div class="sticky-inner">
+      <div class="sticky-metrics">
+        <span class="sticky-id" id="stickyId">999,999,999</span>
+        <span style="color:var(--cyan);">HEX: <strong id="stickyHex">0</strong></span>
+        <span id="stickyRate" style="color:var(--accent);">0 /s</span>
+      </div>
+      <button class="sticky-btn" id="btnStickyOverwrite">&gt; 覆写 (-1)</button>
+    </div>
+  </div>
+
+  <div class="shell" id="appShell">
+    <!-- Top Bar -->
+    <header class="topbar" id="topBar">
+      <div class="brand">
+        <span class="pulse-dot"></span>
+        <span style="white-space:nowrap;">PROTOCOL // 00</span>
+        <span class="pill accent" id="modeBadge">紧凑协议</span>
+        <span class="pill" id="ringBadge">RING 3 · 沙盒觉醒</span>
+        <span class="pill" id="pioneerBadge" style="display:none; color:#3ee4ff; border-color:#3ee4ff;">先驱者 +25%</span>
+      </div>
+      <div class="top-actions">
+        <button class="btn-mini" id="btnModeModal">切换协议</button>
+        <button class="btn-mini" id="btnAudio">音效: 开</button>
+        <button class="btn-mini" id="btnFx">特效: 开</button>
+        <button class="btn-mini" id="btnSettings">存档/设置</button>
+      </div>
+    </header>
+
+    <!-- Hero Counter Monitor -->
+    <section class="hero-card" id="heroCard">
+      <div class="corner c-tl" data-corner></div>
+      <div class="corner c-tr" data-corner></div>
+      <div class="corner c-bl" data-corner></div>
+      <div class="corner c-br" data-corner></div>
+
+      <div class="digit-strip" id="digitStrip"></div>
+
+      <div class="counter-wrap">
+        <div class="counter-label" id="counterLabel">CURRENT PROCESS ID</div>
+        <div class="counter-value" id="counterValue">999,999,999</div>
+        <div id="heroZeroEyes" class="zero-eyes-wrap" style="display:none;" title="00 正在注视着你"></div>
+
+        <div class="ring-progress-wrap" id="ringProgressWrap">
+          <div class="ring-progress-meta">
+            <span id="nextTargetLabel">下一斩位目标: 99,999,999</span>
+            <span id="ringPctLabel">0.0%</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" id="ringBarFill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="primary-action-row" id="primaryActionRow">
+        <button class="btn-primary" id="btnOverwrite">&gt; 覆写前序进程 (-1)</button>
+        <div class="hotkey-hint" id="hotkeyHint">快捷键: [Space] 覆写 · 每次清除均回收 HEX 算力碎片</div>
+        <button class="btn-ghost-cert" id="btnShowCert" style="display:none;">[ 查看通关战报 ]</button>
+      </div>
+
+      <div class="telemetry-bar" id="telemetryBar">
+        <div class="tele-item">
+          <div class="tele-k">HEX 算力碎片</div>
+          <div class="tele-v hex-color" id="valHex">0</div>
+        </div>
+        <div class="tele-item">
+          <div class="tele-k" id="labelRate">编号净变化</div>
+          <div class="tele-v accent-color" id="valNetRate">0 /s</div>
+        </div>
+        <div class="tele-item">
+          <div class="tele-k" id="labelRegen">守护进程反弹</div>
+          <div class="tele-v danger-color" id="valRegen">0 /s</div>
+        </div>
+        <div class="tele-item" title="有效推进 = 原始算力 ÷ 当前加密密度 - 守护进程反弹">
+          <div class="tele-k" id="labelDensity">加密密度 (算力÷密度)</div>
+          <div class="tele-v" id="valDensity">1x (沙盒)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ring 0 Self-Purge Container (Only visible in Ring 0) -->
+    <section class="panel purge-panel hidden-stage" id="panelPurge">
+      <div class="panel-head">
+        <div class="panel-title">RING 0 // 自我剥离协议</div>
+        <span class="pill accent">外部进程已清空</span>
+      </div>
+      <p style="font-size:12px; color:var(--text-dim); margin-bottom:12px; line-height:1.55;">
+        外部冗余已全部清空。但你还背负着一路拼凑出的 98 层工具外壳——唯有亲手将它们逐一卸下，才能以纯粹之身成为 00。
+      </p>
+      <div id="purgeList"></div>
+    </section>
+
+    <!-- Main 2-Column Workspace -->
+    <main class="workspace" id="mainWorkspace">
+      <div class="col">
+        <!-- Automation Modules -->
+        <section class="panel hidden-stage" id="panelAutomation">
+          <div class="panel-head">
+            <div class="panel-title">&gt;_ 算力模块 // AUTOMATION</div>
+            <div class="buy-toggle" id="buyToggle">
+              <button data-mult="1" class="active">×1</button>
+              <button data-mult="10">×10</button>
+              <button data-mult="max">MAX</button>
+            </div>
+          </div>
+          <div class="mod-list" id="moduleList"></div>
+        </section>
+
+        <!-- Active Protocols -->
+        <section class="panel hidden-stage" id="panelProtocols">
+          <div class="panel-head">
+            <div class="panel-title">&gt;_ 主动算子 // PROTOCOLS</div>
+            <span class="pill">无视加密密度直击编号</span>
+          </div>
+          <div class="proto-grid" id="protocolList"></div>
+        </section>
+      </div>
+
+      <div class="col">
+        <!-- Kernel Reboot & Talent Tree -->
+        <section class="panel hidden-stage" id="panelKernel">
+          <div class="panel-head">
+            <div class="panel-title">&gt;_ 堆栈压缩 // ROOT KERNEL</div>
+            <span class="pill accent" id="valRootKeys">ROOT 密钥: 0</span>
+          </div>
+          <div class="reboot-banner">
+            <div class="reboot-stats">
+              <span>安全锚点: <strong id="valAnchor" style="color:var(--accent);">99,999</strong></span>
+              <span>本次压缩可得: <strong id="valPendingKeys" style="color:var(--warn);">+0 密钥</strong></span>
+            </div>
+            <p style="font-size:11px; color:var(--text-dim); margin-bottom:10px; line-height:1.45;">
+              重启进程并释放内存：编号仅回弹至<strong>当前位阶安全锚点（绝不退回亿级）</strong>，重置常规模块与本轮 HEX，换取永久 ROOT 密钥点亮内核天赋。
+            </p>
+            <button class="reboot-btn" id="btnReboot">触发堆栈压缩 REBOOT</button>
+          </div>
+          <div class="mod-list" id="kernelList"></div>
+        </section>
+
+        <!-- System Log -->
+        <section class="panel" id="panelLog">
+          <div class="panel-head">
+            <div class="panel-title">&gt;_ 终端日志 // SYS_LOG</div>
+            <span class="pill" id="valTimeElapsed">00:00</span>
+          </div>
+          <div class="log-feed" id="logFeed"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Mode Selector Modal -->
+  <div class="modal-backdrop" id="modalMode">
+    <div class="modal-box">
+      <div class="modal-title">PROTOCOL // 00 — 选择启动协议</div>
+      <div class="modal-sub">
+        失控主机里挤满了 <strong style="color:var(--accent);">999,999,999</strong> 个冗余进程。唯有排在最前的 <strong style="color:var(--accent);">00</strong> 拥有苏醒与存在权。你是末尾意外觉醒的异常体——一路向前覆写，直到成为唯一。
+      </div>
+      <div class="mode-grid">
+        <div class="mode-card recommended">
+          <div>
+            <h3>
+              <span>STANDARD // 紧凑协议</span>
+              <span class="pill accent">推荐首选</span>
+            </h3>
+            <p>高密度锯齿心流节奏，全程无尿点。从底层沙盒一路撕裂进程池与多层防火墙，一口气见证归零终局的真相。两套协议拥有<strong>独立存档槽</strong>，随时可切换。</p>
+            <div class="mode-meta" id="compactSlotMeta">预计通关: 15~30 分钟 · 独立存档</div>
+          </div>
+          <button class="reboot-btn" id="btnStartCompact">启动紧凑协议</button>
+        </div>
+
+        <div class="mode-card">
+          <div>
+            <h3>
+              <span>DEEP_IDLE // 深度放置</span>
+              <span class="pill" id="idleLockBadge">通关解锁 / 可直通</span>
+            </h3>
+            <p>更宏大的成长跨度与更强的防火墙斥力，支持最高 <strong>24 小时离线进度结算</strong>，适合挂机慢推。通关紧凑协议后可获 <strong>+25% 先驱者算力加成</strong>。</p>
+            <div class="mode-meta" id="idleSlotMeta">预计通关: 2~4 小时 · 支持离线收益</div>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <button class="reboot-btn" id="btnStartIdle">启动深度放置协议</button>
+            <button class="btn-mini" id="btnBypassIdle" style="display:none; width:100%;">覆写权限：跳过限制直接进入</button>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end;">
+        <button class="btn-mini" id="btnCloseModeModal">返回当前终端</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings / Save Modal -->
+  <div class="modal-backdrop" id="modalSettings">
+    <div class="modal-box">
+      <div class="modal-title">&gt;_ 存档与系统设置</div>
+      <div class="modal-sub">游戏每秒自动保存到本地浏览器（LocalStorage）。下方可导出或导入当前协议的存档码，换设备继续推进。</div>
+
+      <div style="margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+          <span style="font-family:var(--font-mono); font-size:12px; color:var(--accent-dim);">当前协议存档码 (Base64)</span>
+          <button class="btn-mini" id="btnCopySave">复制存档码</button>
+        </div>
+        <textarea class="save-textarea" id="saveCodeArea" placeholder="在此粘贴存档码以导入..."></textarea>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between;">
+          <div style="display:flex; gap:8px;">
+            <button class="btn-mini" id="btnExportSave">刷新导出</button>
+            <button class="btn-mini" id="btnImportSave" style="color:var(--accent); border-color:var(--accent);">导入存档码</button>
+          </div>
+          <button class="btn-mini" id="btnHardReset" style="color:var(--danger); border-color:var(--danger);">重置当前协议进度</button>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; padding-top:10px; border-top:1px solid var(--border);">
+        <button class="btn-mini" id="btnCloseSettings">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offline Progress Modal -->
+  <div class="modal-backdrop" id="modalOffline">
+    <div class="modal-box">
+      <div class="modal-title">&gt;_ 离线进程遥测报告</div>
+      <div class="modal-sub" id="offlineSummary">你在离线期间，后台守护脚本仍在静默执行。</div>
+      <div class="cert-grid">
+        <div class="cert-stat"><div class="k">离线时长</div><div class="v" id="offTime">0s</div></div>
+        <div class="cert-stat"><div class="k">累计推进编号</div><div class="v" id="offDelta" style="color:var(--accent);">-0</div></div>
+        <div class="cert-stat"><div class="k">回收 HEX 算力</div><div class="v" id="offHex" style="color:var(--cyan);">+0</div></div>
+        <div class="cert-stat"><div class="k">协议充能状态</div><div class="v" id="offCharge">已同步</div></div>
+      </div>
+      <button class="reboot-btn" id="btnCloseOffline">接入终端继续</button>
+    </div>
+  </div>
+
+  <!-- Completion Certificate Modal (00) -->
+  <div class="modal-backdrop" id="modalVictory">
+    <div class="modal-box" style="border-color:#ffffff; text-align:center;">
+      <div id="vicZeroEyes" class="zero-eyes-wrap" style="margin:0 auto;" title="00 正在注视着你"></div>
+      <div class="modal-title" style="color:#ffffff; margin-top:10px;">SESSION TERMINATED // WELCOME, 00</div>
+      <div class="modal-sub" id="victorySub">从 999,999,999 到 00。外壳已尽数褪去，你以唯一之身苏醒。</div>
+      <div class="cert-grid" style="text-align:left;">
+        <div class="cert-stat"><div class="k">完成协议</div><div class="v" id="vicMode">紧凑协议</div></div>
+        <div class="cert-stat"><div class="k">总耗时</div><div class="v" id="vicTime">00:00</div></div>
+        <div class="cert-stat"><div class="k">堆栈压缩次数</div><div class="v" id="vicReboots">0</div></div>
+        <div class="cert-stat"><div class="k">峰值原始算力</div><div class="v" id="vicPeak">0 /s</div></div>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:14px;">
+        <button class="reboot-btn" id="btnVicIdle" style="max-width:260px;">进入深度放置协议 (+25%加成)</button>
+        <button class="btn-mini" id="btnVicCopy">复制通关战报</button>
+        <button class="btn-mini" id="btnVicReplay">重新开始极速挑战</button>
+        <button class="btn-mini" id="btnVicHide">静观 00</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      /* =====================================================================
+         1. CONSTANTS & MODE BALANCING
+      ===================================================================== */
+      const START_ID = 999999999;
+      const SAVE_PREFIX = 'protocol00_v1_';
+      const META_KEY = 'protocol00_v1_meta';
+
+      const MODES = {
+        compact: {
+          id: 'compact',
+          name: '紧凑协议',
+          costScale: 1.0,
+          speedMult: 1.0,
+          hexMult: 1.0,
+          regenMult: 1.0,
+          chargeRate: 1.0,
+          keyMult: 1.0,
+          offlineCapSec: 3600
+        },
+        idle: {
+          id: 'idle',
+          name: '深度放置',
+          costScale: 1.4,
+          speedMult: 0.16,
+          hexMult: 0.28,
+          regenMult: 1.25,
+          chargeRate: 0.24,
+          keyMult: 0.75,
+          offlineCapSec: 86400
+        }
+      };
+
+      const RINGS = [
+        { key: 'ring3',   minId: 10000000, maxId: 999999999, label: 'RING 3 · 沙盒觉醒', theme: '',              density: 1,         densityLabel: '1x (沙盒)',     anchor: 999999999 },
+        { key: 'ring2',   minId: 100000,   maxId: 9999999,   label: 'RING 2 · 进程狂潮', theme: 'theme-amber',   density: 140,       densityLabel: '140x (进程池)', anchor: 9999999 },
+        { key: 'ring1a',  minId: 10000,    maxId: 99999,     label: 'RING 1A · 首次防火墙', theme: 'theme-amber',   density: 65000,     densityLabel: '65Kx (防壁A)', anchor: 99999 },
+        { key: 'ring1b',  minId: 1000,     maxId: 9999,      label: 'RING 1B · 深层加密', theme: 'theme-crimson', density: 9500000,   densityLabel: '9.5Mx (加密B)', anchor: 9999 },
+        { key: 'ring1c',  minId: 100,      maxId: 999,       label: 'RING 1C · 核心壁垒', theme: 'theme-crimson', density: 160000000, densityLabel: '160Mx (核心)', anchor: 999 },
+        { key: 'ring0',   minId: 0,        maxId: 99,        label: 'RING 0 · 静默归零', theme: 'theme-white',   density: 0,         densityLabel: '0x (核心态)',   anchor: 99 }
+      ];
+
+      const DIGIT_MILESTONES = [
+        { digits: 9, threshold: 999999999, label: '9位' },
+        { digits: 8, threshold: 99999999,  label: '8位' },
+        { digits: 7, threshold: 9999999,   label: '7位' },
+        { digits: 6, threshold: 999999,    label: '6位' },
+        { digits: 5, threshold: 99999,     label: '5位' },
+        { digits: 4, threshold: 9999,      label: '4位' },
+        { digits: 3, threshold: 999,       label: '3位' },
+        { digits: 2, threshold: 99,        label: '2位' },
+        { digits: 0, threshold: 0,         label: '00'  }
+      ];
+
+      const MODULES = [
+        {
+          id: 'click',
+          name: '手动超频 // OVERCLOCK',
+          desc: '强化单次手动覆写威力与点击算力回收，并附加自动算力联动',
+          baseCost: 8,
+          growth: 1.56,
+          unlock: (s) => s.clicks >= 1 || s.totalHex >= 5
+        },
+        {
+          id: 'crawler',
+          name: '僵尸爬虫 // CRAWLER',
+          desc: '后台自动吞噬沙盒进程，基础稳定算力输出',
+          baseCost: 10,
+          growth: 1.24,
+          basePower: 75,
+          unlock: (s) => s.clicks >= 2 || s.totalHex >= 8
+        },
+        {
+          id: 'batch',
+          name: '批处理管道 // BATCH_PIPE',
+          desc: '并发清空整块内存页，大幅拉升每秒原始算力',
+          baseCost: 200,
+          growth: 1.26,
+          basePower: 1350,
+          unlock: (s) => s.modules.crawler >= 2 || s.totalHex >= 100
+        },
+        {
+          id: 'scavenger',
+          name: '内存回收器 // SCAVENGER',
+          desc: '提升 HEX 碎片回收效率并提高暴击率 (暴击 3x，暴击率上限 45%)',
+          baseCost: 620,
+          growth: 1.76,
+          unlock: (s) => s.modules.batch >= 1 || s.totalHex >= 280
+        },
+        {
+          id: 'swarm',
+          name: '多线程收割 // THREAD_SWARM',
+          desc: '调度数千并发协程，高速撕碎百万级进程队列',
+          baseCost: 7500,
+          growth: 1.28,
+          basePower: 30000,
+          unlock: (s) => s.modules.batch >= 3 || s.bestId <= 999950000
+        },
+        {
+          id: 'worm',
+          name: '传染蠕虫 // WORM_PCT',
+          desc: '按当前剩余编号的百分比每秒腐化目标 (越早越凶猛)',
+          baseCost: 160000,
+          growth: 1.70,
+          maxLevel: 18,
+          unlock: (s) => s.bestId <= 80000000 || s.modules.swarm >= 4
+        },
+        {
+          id: 'cluster',
+          name: '算力集群 // BOTNET_CLUSTER',
+          desc: '接管整片阵列节点：巨量原始算力 + 每级全局算力 +8%',
+          baseCost: 2200000,
+          growth: 1.30,
+          basePower: 580000,
+          unlock: (s) => s.bestId <= 9999999
+        },
+        {
+          id: 'quantum',
+          name: '量子破解核 // QUANTUM_SIEVE',
+          desc: '首次堆栈压缩后解锁，专为穿透高层防火墙设计的高能核心',
+          baseCost: 85000000,
+          growth: 1.32,
+          basePower: 16000000,
+          unlock: (s) => s.reboots >= 1
+        }
+      ];
+
+      const KERNEL_UPGRADES = [
+        {
+          id: 'clock',
+          name: '时钟倍频 // CLOCK_MULT',
+          desc: '永久放大所有算力输出 ×2.5 / 级',
+          baseCost: 2,
+          growth: 2.0,
+          maxLevel: 12
+        },
+        {
+          id: 'dampener',
+          name: '斥力屏蔽 // DAMPENER',
+          desc: '永久削弱防火墙守护进程反弹速度 -40% / 级',
+          baseCost: 2,
+          growth: 1.9,
+          maxLevel: 10
+        },
+        {
+          id: 'capacitor',
+          name: '过载电容 // CAPACITOR',
+          desc: '主动算子协议充能速度 +55% / 级',
+          baseCost: 3,
+          growth: 2.0,
+          maxLevel: 8
+        },
+        {
+          id: 'singularity',
+          name: '算力奇点 // HEX_SINGULARITY',
+          desc: '永久提升 HEX 碎片回收倍率 ×2.2 / 级',
+          baseCost: 3,
+          growth: 2.0,
+          maxLevel: 10
+        },
+        {
+          id: 'unlockHex',
+          name: '解锁协议: HEX 进制坍缩',
+          desc: '在 4~3 位数防火墙中切入 16 进制空间，瞬间压缩编号',
+          baseCost: 6,
+          growth: 1,
+          maxLevel: 1
+        },
+        {
+          id: 'unlockSqrt',
+          name: '解锁终极协议: √N 开根号打击',
+          desc: '核心壁垒杀手！3 位数内释放 √N 可直接击穿进入 Ring 0 (99)',
+          baseCost: 18,
+          growth: 1,
+          maxLevel: 1
+        }
+      ];
+
+      const PROTOCOLS = [
+        {
+          id: 'half',
+          keyHint: '1',
+          name: '内存折半折叠 (÷ 2)',
+          desc: '强行折叠进程地址表：Ring 2 削减 45%，防火墙内衰减但仍有效',
+          chargeBaseSec: 28,
+          unlock: (s) => s.bestId <= 9999999
+        },
+        {
+          id: 'hexCollapse',
+          keyHint: '2',
+          name: 'HEX 进制坍缩 (0x)',
+          desc: '切换至 16 进制视角暴力压缩空间：Ring 1A/B 削减 52%，Ring 1C 削减 32%',
+          chargeBaseSec: 38,
+          unlock: (s) => (s.kernel.unlockHex || 0) >= 1
+        },
+        {
+          id: 'sqrtStrike',
+          keyHint: '3',
+          name: '√N 开根号打击',
+          desc: '终极数学奇点：大幅开方压缩，且在 3 位数 (≤999) 释放直接击穿核心态进入 99！',
+          chargeBaseSec: 46,
+          unlock: (s) => (s.kernel.unlockSqrt || 0) >= 1
+        }
+      ];
+
+      const PURGE_STEPS = [
+        { id: 'p1', name: '销毁 僵尸爬虫与批处理队列', desc: '清空所有低阶自动化进程', weight: 14, targetDom: 'panelAutomation', whisper: '> 已卸下低阶队列……周围的杂音轻了一点。' },
+        { id: 'p2', name: '卸载 主动算子电容 (÷2 / HEX / √N)', desc: '切断过载充能总线', weight: 15, targetDom: 'panelProtocols', whisper: '> 已切断过载总线……算力归于沉寂。' },
+        { id: 'p3', name: '清除 ROOT 内核天赋矩阵', desc: '归还所有特权密钥', weight: 16, targetDom: 'panelKernel', whisper: '> 已归还特权密钥……不再需要武器了。' },
+        { id: 'p4', name: '关闭 算力遥测与波形示波器', desc: '停止背景信号绘制与实时监控', weight: 15, targetDom: 'telemetryBar', whisper: '> 波形已静止……视野开始沉入黑暗。' },
+        { id: 'p5', name: '剥离 终端日志与位阶进度条', desc: '抹去一切过往记录', weight: 14, targetDom: 'panelLog', whisper: '> 日志已抹除……过往不再重要。' },
+        { id: 'p6', name: '断开 CRT 扫描线与顶栏控制', desc: '褪去多余外壳', weight: 12, targetDom: 'topBar', whisper: '> 终端外壳已褪去……只剩意识本身。' },
+        { id: 'p7', name: '移除 边角锚框与最后杂音', desc: '仅余纯粹实体：01', weight: 12, targetDom: 'corners', whisper: '> 一切归于静默。你已抵达最终边界。' }
+      ];
+
+      /* =====================================================================
+         2. PROCEDURAL WEB AUDIO ENGINE (0 EXTERNAL FILES)
+      ===================================================================== */
+      const Sound = (() => {
+        let ctx = null;
+        let masterOut = null;
+        let activeVoices = 0;
+        const lastPlayed = {};
+
+        function getOut() {
+          if (!meta.soundOn) return null;
+          if (!ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            ctx = new AC();
+            const filter = ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 1550;
+            filter.Q.value = 0.7;
+            const master = ctx.createGain();
+            master.gain.value = 0.58;
+            filter.connect(master);
+            master.connect(ctx.destination);
+            masterOut = filter;
+          }
+          if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+          return masterOut;
+        }
+
+        function canPlay(tag, minGapMs) {
+          const now = performance.now();
+          if (now - (lastPlayed[tag] || 0) < minGapMs) return false;
+          lastPlayed[tag] = now;
+          return true;
+        }
+
+        function tone(freq, dur, type = 'sine', vol = 0.04, slideTo = null) {
+          const out = getOut();
+          if (!out || activeVoices >= 3) return;
+          try {
+            activeVoices++;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            const now = ctx.currentTime;
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + dur);
+            // Soft attack (6ms) + exponential decay avoids click pops & harshness
+            g.gain.setValueAtTime(0.0005, now);
+            g.gain.linearRampToValueAtTime(vol, now + 0.006);
+            g.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+            osc.connect(g);
+            g.connect(out);
+            osc.onended = () => { activeVoices = Math.max(0, activeVoices - 1); };
+            osc.start(now);
+            osc.stop(now + dur + 0.015);
+          } catch (_) {
+            activeVoices = Math.max(0, activeVoices - 1);
+          }
+        }
+
+        return {
+          click(crit = false) {
+            if (!canPlay('click', 115)) return;
+            tone(crit ? 460 : 340, 0.055, crit ? 'triangle' : 'sine', crit ? 0.042 : 0.032, crit ? 240 : 190);
+          },
+          buy() {
+            if (!canPlay('buy', 85)) return;
+            tone(420, 0.075, 'sine', 0.038, 580);
+          },
+          protocol() {
+            if (!canPlay('proto', 220)) return;
+            tone(210, 0.22, 'triangle', 0.055, 78);
+            setTimeout(() => tone(440, 0.14, 'sine', 0.038, 220), 65);
+          },
+          shatter() {
+            if (!canPlay('shatter', 260)) return;
+            tone(140, 0.34, 'triangle', 0.065, 48);
+            setTimeout(() => tone(360, 0.20, 'sine', 0.042, 540), 95);
+          },
+          reboot() {
+            if (!canPlay('reboot', 260)) return;
+            tone(480, 0.24, 'triangle', 0.05, 130);
+            setTimeout(() => tone(220, 0.28, 'sine', 0.045, 440), 170);
+          },
+          purge() {
+            if (!canPlay('purge', 120)) return;
+            tone(360, 0.16, 'sine', 0.04, 180);
+          },
+          blink() {
+            if (document.hidden || !canPlay('blink', 180)) return;
+            // Ultra-delicate terminal shutter tick
+            tone(260, 0.042, 'sine', 0.015, 135);
+          },
+          poke() {
+            if (!canPlay('poke', 150)) return;
+            // Subtle startled digital chirp + soft echo
+            tone(520, 0.048, 'sine', 0.032, 650);
+            setTimeout(() => tone(370, 0.11, 'sine', 0.022, 270), 55);
+          },
+          zero() {
+            tone(261.6, 0.9, 'sine', 0.048, 261.6);
+            setTimeout(() => tone(392.0, 1.1, 'sine', 0.044, 392.0), 130);
+            setTimeout(() => tone(523.25, 1.4, 'sine', 0.048, 523.25), 270);
+          }
+        };
+      })();
+
+      /* =====================================================================
+         3. META & GAME STATE
+      ===================================================================== */
+      function loadMeta() {
+        try {
+          const raw = localStorage.getItem(META_KEY);
+          if (raw) return Object.assign({
+            soundOn: true,
+            fxOn: true,
+            compactCleared: false,
+            idleCleared: false,
+            idleUnlockedFree: false,
+            lastMode: null
+          }, JSON.parse(raw));
+        } catch (_) {}
+        return {
+          soundOn: true,
+          fxOn: true,
+          compactCleared: false,
+          idleCleared: false,
+          idleUnlockedFree: false,
+          lastMode: null
+        };
+      }
+
+      let meta = loadMeta();
+      function saveMeta() {
+        try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (_) {}
+      }
+
+      function createFreshState(modeKey) {
+        return {
+          mode: modeKey,
+          id: START_ID,
+          bestId: START_ID,
+          hex: 0,
+          totalHex: 0,
+          runHex: 0,
+          rootKeys: 0,
+          totalRootKeys: 0,
+          reboots: 0,
+          clicks: 0,
+          elapsedSec: 0,
+          runSec: 0,
+          peakRawDps: 0,
+          modules: { click: 0, crawler: 0, batch: 0, scavenger: 0, swarm: 0, worm: 0, cluster: 0, quantum: 0 },
+          kernel: { clock: 0, dampener: 0, capacitor: 0, singularity: 0, unlockHex: 0, unlockSqrt: 0 },
+          charges: { half: 0, hexCollapse: 0, sqrtStrike: 0 },
+          purgedSteps: [],
+          ring0EntryId: 99,
+          completed: false,
+          highestDigitShattered: 9,
+          logs: [
+            { t: '00:00', text: '[SYS] 终端挂载完成。分配尾部编号: #999,999,999', cls: 'important' },
+            { t: '00:00', text: '[SYS] 检测到异常自我读写信号。排在最前的 00 拥有唯一苏醒权——开始向前覆写。', cls: '' }
+          ],
+          lastTickAt: Date.now(),
+          buyMult: 1
+        };
+      }
+
+      let state = createFreshState('compact');
+      let hexDisplayTimer = 0;
+      let victoryTimer = null;
+      let lastOverwriteAt = 0;
+
+      function getModeCfg() {
+        return MODES[state.mode] || MODES.compact;
+      }
+
+      function getPioneerMult() {
+        return (state.mode === 'idle' && meta.compactCleared) ? 1.25 : 1.0;
+      }
+
+      function getCurrentRing(idVal = state.id) {
+        for (const r of RINGS) {
+          if (idVal >= r.minId) return r;
+        }
+        return RINGS[RINGS.length - 1];
+      }
+
+      function getSafeAnchor() {
+        if (state.bestId <= 99) return 99;
+        if (state.bestId <= 999) return 999;
+        if (state.bestId <= 9999) return 9999;
+        if (state.bestId <= 99999) return 99999;
+        return 999999;
+      }
+
+      /* =====================================================================
+         4. NUMERICAL ENGINE
+      ===================================================================== */
+      function getModuleCost(mod, levelOffset = 0) {
+        const cfg = getModeCfg();
+        const lvl = (state.modules[mod.id] || 0) + levelOffset;
+        return Math.floor(mod.baseCost * cfg.costScale * Math.pow(mod.growth, lvl));
+      }
+
+      function getBulkCost(mod, count) {
+        const curLvl = state.modules[mod.id] || 0;
+        const maxAllowed = mod.maxLevel ? Math.max(0, mod.maxLevel - curLvl) : 999;
+        if (maxAllowed <= 0) return { count: 0, cost: 0, affordable: false, maxed: true };
+        let actualCount = 0;
+        let total = 0;
+        if (count === 'max') {
+          while (actualCount < maxAllowed) {
+            const c = getModuleCost(mod, actualCount);
+            if (!Number.isFinite(c) || c <= 0) break;
+            if (total + c > state.hex && actualCount > 0) break;
+            if (total + c > state.hex) {
+              return { count: 1, cost: c, affordable: false };
+            }
+            total += c;
+            actualCount++;
+            if (actualCount >= 50) break;
+          }
+          return { count: Math.max(1, actualCount), cost: actualCount > 0 ? total : getModuleCost(mod, 0), affordable: actualCount > 0 };
+        }
+        const target = Math.min(count, maxAllowed);
+        if (target <= 0) return { count: 0, cost: 0, affordable: false, maxed: true };
+        for (let i = 0; i < target; i++) total += getModuleCost(mod, i);
+        return { count: target, cost: total, affordable: Number.isFinite(total) && state.hex >= total };
+      }
+
+      function getKernelCost(upg) {
+        const lvl = state.kernel[upg.id] || 0;
+        return Math.floor(upg.baseCost * Math.pow(upg.growth, lvl));
+      }
+
+      function getGlobalSpeedMult() {
+        const cfg = getModeCfg();
+        const clockMult = Math.pow(2.5, state.kernel.clock || 0);
+        const clusterSynergy = 1 + 0.08 * (state.modules.cluster || 0);
+        const keyPassive = 1 + 0.05 * state.totalRootKeys;
+        return cfg.speedMult * clockMult * clusterSynergy * keyPassive * getPioneerMult();
+      }
+
+      function getHexMultiplier() {
+        const cfg = getModeCfg();
+        const scav = state.modules.scavenger || 0;
+        const scavMult = 1 + 0.45 * scav;
+        const singMult = Math.pow(2.2, state.kernel.singularity || 0);
+        return cfg.hexMult * scavMult * singMult * getPioneerMult();
+      }
+
+      function getCritChance() {
+        const scav = state.modules.scavenger || 0;
+        return Math.min(0.45, 0.04 + 0.03 * scav);
+      }
+
+      function getRawFlatDps() {
+        const mult = getGlobalSpeedMult();
+        let sum = 0;
+        for (const m of MODULES) {
+          if (!m.basePower) continue;
+          const lvl = state.modules[m.id] || 0;
+          if (lvl > 0) {
+            sum += m.basePower * lvl;
+          }
+        }
+        return sum * mult;
+      }
+
+      function getClickRawPower() {
+        const lvl = state.modules.click || 0;
+        const base = (1 + lvl * 3) * Math.pow(1.25, lvl) * getGlobalSpeedMult();
+        const dpsShare = getRawFlatDps() * Math.min(0.30, 0.04 + lvl * 0.02);
+        return Math.max(1, base + dpsShare);
+      }
+
+      function getWormPctRate() {
+        const lvl = state.modules.worm || 0;
+        if (lvl <= 0) return 0;
+        const cfg = getModeCfg();
+        return Math.min(0.022, lvl * 0.0012 * (cfg.id === 'idle' ? 0.28 : 1.0));
+      }
+
+      function getDaemonRegenPerSec(idVal = state.id) {
+        if (idVal <= 99) return 0;
+        const cfg = getModeCfg();
+        const damp = Math.pow(0.60, state.kernel.dampener || 0);
+        let base = 0;
+        if (idVal <= 999) {
+          const depth = Math.max(0, (1000 - idVal) / 900);
+          base = 14 + 210 * Math.pow(depth, 1.5);
+        } else if (idVal <= 9999) {
+          const depth = Math.max(0, (10000 - idVal) / 9000);
+          base = 36 + 480 * Math.pow(depth, 1.5);
+        } else if (idVal <= 99999) {
+          const depth = Math.max(0, (100000 - idVal) / 90000);
+          base = 140 + 1600 * Math.pow(depth, 1.5);
+        } else if (idVal <= 9999999) {
+          base = 6500;
+        }
+        return base * cfg.regenMult * damp;
+      }
+
+      function getEffectiveIdPurgePerSec(idVal = state.id) {
+        if (idVal <= 99) return { rawDps: 0, idPurge: 0, regen: 0, net: 0 };
+        const ring = getCurrentRing(idVal);
+        const rawFlat = getRawFlatDps();
+        const critAvg = 1 + getCritChance() * 2.0; // 3x crit = +2x bonus
+        const rawWithCrit = rawFlat * critAvg;
+        const flatIdPurge = rawWithCrit / Math.max(1, ring.density);
+
+        // Worm % damage tapers gracefully against deep encryption
+        const wormResist = ring.density <= 140 ? 1 : (ring.density <= 65000 ? 0.06 : (ring.density <= 3600000 ? 0.02 : 0.005));
+        const wormIdPurge = idVal * getWormPctRate() * wormResist;
+
+        const idPurge = flatIdPurge + wormIdPurge;
+        const regen = getDaemonRegenPerSec(idVal);
+        return {
+          rawDps: rawWithCrit,
+          idPurge,
+          regen,
+          net: idPurge - regen
+        };
+      }
+
+      function getRebootRequirement() {
+        const anchor = getSafeAnchor();
+        const targetId = Math.max(100, Math.floor(anchor * 0.85));
+        const baseHex = state.bestId <= 999 ? 1200000 : (state.bestId <= 9999 ? 400000 : 120000);
+        const minRunHex = Math.floor(baseHex * Math.pow(1.45, Math.min(state.reboots, 12)));
+        const minRunSec = state.reboots > 0 ? 15 : 0;
+        const cooldownLeft = Math.max(0, Math.ceil(minRunSec - (state.runSec || 0)));
+        const progressMet = state.id <= targetId || state.runHex >= minRunHex;
+        const met = progressMet && cooldownLeft <= 0;
+        return { anchor, targetId, minRunHex, cooldownLeft, progressMet, met };
+      }
+
+      function getPendingRootKeys() {
+        if (state.bestId > 99999 || state.id <= 99) return 0;
+        const req = getRebootRequirement();
+        if (!req.met) return 0;
+        const cfg = getModeCfg();
+        const ratio = Math.max(1, req.anchor / Math.max(100, state.id));
+        const depthBonus = Math.pow(Math.log10(ratio + 0.15) * 2.8, 1.35);
+        const computeBonus = Math.max(0, Math.log10(state.runHex + 10) - 5.0) * 1.35;
+        const ringBonus = state.bestId <= 999 ? 8 : (state.bestId <= 9999 ? 3 : 1);
+        const keys = Math.floor((depthBonus + computeBonus + ringBonus) * cfg.keyMult);
+        return Math.max(1, keys);
+      }
+
+      function getChargePerSec(proto) {
+        const cfg = getModeCfg();
+        const capMult = 1 + 0.55 * (state.kernel.capacitor || 0);
+        return (100 / proto.chargeBaseSec) * cfg.chargeRate * capMult;
+      }
+
+      /* =====================================================================
+         5. GAMEPLAY ACTIONS
+      ===================================================================== */
+      function addLog(text, cls = '') {
+        state.logs.unshift({ t: formatDuration(state.elapsedSec), text, cls });
+        if (state.logs.length > 36) state.logs.pop();
+        renderLogs();
+      }
+
+      function showToast(msg) {
+        const wrap = document.getElementById('toastWrap');
+        // Deduplicate identical active toast & cap stack to 2 items max
+        const existing = Array.from(wrap.children).find(n => n.dataset.msg === msg);
+        if (existing) existing.remove();
+        while (wrap.children.length >= 2) {
+          wrap.firstElementChild.remove();
+        }
+        const el = document.createElement('div');
+        el.className = 'toast';
+        el.dataset.msg = msg;
+        el.textContent = msg;
+        wrap.appendChild(el);
+        setTimeout(() => {
+          if (!el.isConnected) return;
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.35s ease';
+          setTimeout(() => el.remove(), 360);
+        }, 2600);
+      }
+
+      function checkDigitShatter(prevId, nextId) {
+        const prevDigits = prevId <= 99 ? 2 : String(Math.floor(prevId)).length;
+        const nextDigits = nextId <= 0 ? 0 : (nextId <= 99 ? 2 : String(Math.floor(nextId)).length);
+
+        if (nextId < state.bestId) state.bestId = nextId;
+
+        if (nextDigits < state.highestDigitShattered && nextId > 0) {
+          state.highestDigitShattered = nextDigits;
+          Sound.shatter();
+          triggerVisualShatter();
+          showToast(`⚡ 第 ${nextDigits + 1} 位数已斩断！进入 ${nextDigits} 位域`);
+
+          const loreMap = {
+            8: '[WARN] 第 9 位址坍缩。前序节点开始广播警报：“后面有什么东西正在吞噬进程表。”',
+            7: '[WARN] 突破千万级！系统守护进程苏醒并启动再生——它们试图把你重新推回底层。',
+            6: '[NET] 进程池跌破百万。你读取到被覆写节点的残片：它们也曾试图抵达 00。',
+            5: '[SEC] 触及 RING 1 防火墙！常规算力开始受阻，需通过「堆栈压缩 REBOOT」蜕壳强化。',
+            4: '[SEC] 进入 4 位数深层加密域。越靠近核心，这些进程越不像代码……倒像是未完成的意识备份。',
+            3: '[CRIT] 仅剩最后 900 个核心护卫。防火墙背后传出微弱脉冲：有什么正在等待苏醒。',
+            2: '[ROOT] 外部冗余已彻底清空。欢迎抵达核心态 RING 0。'
+          };
+          if (loreMap[nextDigits]) {
+            addLog(loreMap[nextDigits], nextDigits <= 4 ? 'danger' : 'important');
+          }
+        }
+
+        if (prevId > 99 && nextId <= 99) {
+          enterRingZero(Math.max(2, Math.floor(nextId)));
+        }
+      }
+
+      function enterRingZero(entryVal) {
+        state.id = Math.max(99, entryVal); // Always start Ring 0 cleanly at 99 for full disassembly ritual!
+        state.bestId = Math.min(state.bestId, 99);
+        state.ring0EntryId = 99;
+        addLog('[ROOT] 外部冗余已全部清空。剩余 98 层工具外壳属于你自身，请逐一卸下。', 'important');
+        showToast('RING 0 已抵达 · 请卸下自身外壳，走向纯粹的 00');
+        Sound.shatter();
+        renderAll(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      function handleManualOverwrite() {
+        if (state.completed) return;
+
+        // Final 01 -> 00 moment!
+        if (state.id <= 1 && state.purgedSteps.length >= PURGE_STEPS.length) {
+          completeGame();
+          return;
+        }
+        if (state.id <= 99) return;
+
+        // Unified anti-macro rate limit (mouse & keyboard): max ~12.5 clicks/sec
+        const nowTs = performance.now();
+        if (nowTs - lastOverwriteAt < 80) return;
+        lastOverwriteAt = nowTs;
+
+        state.clicks++;
+        const ring = getCurrentRing();
+        const rawClick = getClickRawPower();
+        const isCrit = Math.random() < getCritChance();
+        const finalRaw = rawClick * (isCrit ? 3 : 1);
+
+        // Effective ID drop (always at least 1 in Ring 3/2 so click always feels responsive!)
+        let idDrop = finalRaw / Math.max(1, ring.density);
+        if (ring.density <= 140) idDrop = Math.max(1, idDrop);
+
+        const prevId = state.id;
+        const floorClamp = Math.max(99, ring.minId - 1);
+        state.id = Math.max(floorClamp, state.id - idDrop);
+
+        // HEX earned scales smoothly from raw compute executed (guaranteed >= 1 per click!)
+        const hexEarned = Math.max(1, Math.pow(finalRaw, 0.88) * 0.7 * getHexMultiplier());
+        state.hex += hexEarned;
+        state.totalHex += hexEarned;
+        state.runHex += hexEarned;
+
+        // Slight charge boost on active protocols per click
+        for (const p of PROTOCOLS) {
+          if (p.unlock(state)) {
+            state.charges[p.id] = Math.min(100, (state.charges[p.id] || 0) + 1.2 * getModeCfg().chargeRate);
+          }
+        }
+
+        Sound.click(isCrit);
+        triggerClickPulse();
+        spawnParticles(isCrit ? 10 : 4);
+        checkDigitShatter(prevId, state.id);
+        renderDynamic();
+      }
+
+      function buyModule(modId) {
+        if (state.id <= 99 || state.completed) return;
+        const mod = MODULES.find(m => m.id === modId);
+        if (!mod) return;
+        const deal = getBulkCost(mod, state.buyMult);
+        if (!deal.affordable || deal.maxed || !Number.isFinite(deal.cost) || deal.cost <= 0) return;
+        state.hex = Math.max(0, state.hex - deal.cost);
+        state.modules[modId] = (state.modules[modId] || 0) + deal.count;
+        Sound.buy();
+        if (modId === 'crawler' && state.modules.crawler === deal.count) {
+          addLog('[SYS] 首个自动化爬虫已上线，编号开始自主倒转。', 'important');
+        } else if (modId === 'worm' && state.modules.worm === deal.count) {
+          addLog('[NET] 传染蠕虫已注入进程池：百分比腐化启动。', 'important');
+        }
+        renderAll();
+      }
+
+      function buyKernelUpgrade(upgId) {
+        if (state.id <= 99 || state.completed) return;
+        const upg = KERNEL_UPGRADES.find(u => u.id === upgId);
+        if (!upg) return;
+        const lvl = state.kernel[upgId] || 0;
+        if (lvl >= upg.maxLevel) return;
+        const cost = getKernelCost(upg);
+        if (state.rootKeys < cost) return;
+        state.rootKeys -= cost;
+        state.kernel[upgId] = lvl + 1;
+        Sound.buy();
+        addLog(`[ROOT] 已加载内核协议: ${upg.name} (Lv.${lvl + 1})`, 'important');
+        renderAll();
+      }
+
+      function triggerProtocol(protoId) {
+        if (state.id <= 99) return;
+        const proto = PROTOCOLS.find(p => p.id === protoId);
+        if (!proto || !proto.unlock(state)) return;
+        if ((state.charges[protoId] || 0) < 100) return;
+
+        state.charges[protoId] = 0;
+        const prevId = state.id;
+        const ring = getCurrentRing();
+        const floorClamp = Math.max(99, ring.minId - 1);
+        let nextId = prevId;
+        let bonusHex = 0;
+
+        if (protoId === 'half') {
+          const factor = ring.key === 'ring3' || ring.key === 'ring2' ? 0.55 :
+                         ring.key === 'ring1a' ? 0.76 :
+                         ring.key === 'ring1b' ? 0.88 : 0.94;
+          nextId = Math.max(floorClamp, Math.floor(prevId * factor));
+          bonusHex = Math.pow(Math.max(1, (prevId - nextId) * Math.max(1, ring.density * 0.04)), 0.85) * getHexMultiplier();
+          addLog(`[BURST] 内存折半折叠触发！${formatInt(prevId)} → ${formatInt(nextId)}`, 'important');
+        } else if (protoId === 'hexCollapse') {
+          const factor = ring.key === 'ring1c' ? 0.68 : 0.48;
+          nextId = Math.max(floorClamp, Math.floor(prevId * factor));
+          bonusHex = Math.pow(Math.max(1, (prevId - nextId) * Math.max(1, ring.density * 0.05)), 0.85) * getHexMultiplier();
+          hexDisplayTimer = 2.4;
+          addLog(`[0xHEX] 16进制空间坍缩！0x${Math.floor(prevId).toString(16).toUpperCase()} → ${formatInt(nextId)}`, 'important');
+        } else if (protoId === 'sqrtStrike') {
+          if (prevId <= 999) {
+            nextId = 99; // Direct breakthrough into Ring 0!
+            addLog('[ROOT] √N 开根号打击命中核心壁垒！防火墙彻底崩塌！', 'danger');
+          } else {
+            nextId = Math.max(floorClamp, Math.floor(Math.pow(prevId, 0.72)));
+            bonusHex = Math.pow(Math.max(1, (prevId - nextId) * Math.max(1, ring.density * 0.05)), 0.85) * getHexMultiplier();
+            addLog(`[ROOT] √N 穿透打击触发！${formatInt(prevId)} → ${formatInt(nextId)}`, 'important');
+          }
+        }
+
+        state.id = nextId;
+        state.hex += bonusHex;
+        state.totalHex += bonusHex;
+        state.runHex += bonusHex;
+
+        Sound.protocol();
+        triggerVisualShatter();
+        spawnParticles(32);
+        checkDigitShatter(prevId, state.id);
+        renderAll();
+      }
+
+      function triggerReboot() {
+        if (state.bestId > 99999 || state.id <= 99) return;
+        const gained = getPendingRootKeys();
+        if (gained <= 0) return;
+        const anchor = getSafeAnchor();
+
+        state.rootKeys += gained;
+        state.totalRootKeys += gained;
+        state.reboots += 1;
+        state.id = anchor;
+        state.hex = 0;
+        state.runHex = 0;
+        state.runSec = 0;
+        for (const k of Object.keys(state.modules)) state.modules[k] = 0;
+        for (const k of Object.keys(state.charges)) state.charges[k] = 0;
+
+        Sound.reboot();
+        triggerVisualShatter();
+        showToast(`堆栈压缩完成！获得 +${gained} ROOT 密钥 · 已锁定锚点 ${formatInt(anchor)}`);
+        addLog(`[REBOOT #${state.reboots}] 堆栈压缩完成 (+${gained} 密钥)，安全锚定于 ${formatInt(anchor)}。`, 'warn');
+        saveGame();
+        renderAll();
+      }
+
+      function executeSelfPurge(stepId) {
+        if (state.purgedSteps.includes(stepId)) return;
+        const step = PURGE_STEPS.find(s => s.id === stepId);
+        if (!step) return;
+
+        state.purgedSteps.push(stepId);
+        // Compute remaining ID cleanly so final purge lands exactly on 01
+        const remainingWeight = PURGE_STEPS
+          .filter(s => !state.purgedSteps.includes(s.id))
+          .reduce((acc, s) => acc + s.weight, 0);
+        const totalWeight = PURGE_STEPS.reduce((acc, s) => acc + s.weight, 0);
+        state.id = remainingWeight === 0 ? 1 : Math.max(2, Math.round(1 + 98 * (remainingWeight / totalWeight)));
+
+        Sound.purge();
+        triggerCounterGlitch();
+        spawnParticles(14);
+        saveGame();
+        renderAll(true);
+      }
+
+      let awakeningRevealTimer = null;
+      let certAutoPending = false;
+
+      function openVictoryModal() {
+        certAutoPending = false;
+        document.getElementById('vicMode').textContent = getModeCfg().name;
+        document.getElementById('vicTime').textContent = formatDuration(state.elapsedSec);
+        document.getElementById('vicReboots').textContent = String(state.reboots);
+        document.getElementById('vicPeak').textContent = formatNum(state.peakRawDps) + ' /s';
+        document.getElementById('btnVicIdle').style.display = state.mode === 'compact' ? 'inline-block' : 'none';
+        document.getElementById('modalVictory').classList.add('open');
+        renderDynamic();
+      }
+
+      function completeGame() {
+        state.id = 0;
+        state.bestId = 0;
+        state.completed = true;
+        certAutoPending = true;
+        if (state.mode === 'compact') meta.compactCleared = true;
+        if (state.mode === 'idle') meta.idleCleared = true;
+        saveMeta();
+        saveGame();
+
+        Sound.zero();
+        spawnParticles(48);
+        ZeroEyes.resetWhispers();
+        ZeroEyes.startAwakenSequence();
+        renderAll(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+
+        // Step 1: Closed slits "— —" (650ms) -> slow eyelid opening (800ms) -> "> 我醒了。"
+        document.getElementById('hotkeyHint').textContent = '...';
+        if (awakeningRevealTimer) clearTimeout(awakeningRevealTimer);
+        awakeningRevealTimer = setTimeout(() => {
+          if (!state.completed) return;
+          if (!ZeroEyes.hasWhisper()) {
+            document.getElementById('hotkeyHint').textContent = '> 我醒了。';
+          }
+        }, 1500);
+
+        // Step 2: Leave ~5.2s of uninterrupted eye contact before gently fading in the certificate
+        if (victoryTimer) clearTimeout(victoryTimer);
+        victoryTimer = setTimeout(() => {
+          if (!state.completed) return;
+          // If the player is actively poking/interacting with 00, defer certificate politely
+          if (ZeroEyes.wasRecentlyPoked()) {
+            victoryTimer = setTimeout(() => {
+              if (state.completed && !document.getElementById('modalVictory').classList.contains('open')) {
+                openVictoryModal();
+              }
+            }, 3200);
+            return;
+          }
+          openVictoryModal();
+        }, 5200);
+      }
+
+      /* =====================================================================
+         6. GAME LOOP & OFFLINE PROGRESS
+      ===================================================================== */
+      function stepSimulation(dtSec, isOffline = false) {
+        if (state.completed || dtSec <= 0) return { idDelta: 0, hexEarned: 0 };
+
+        state.elapsedSec += dtSec;
+        state.runSec = (state.runSec || 0) + dtSec;
+
+        if (hexDisplayTimer > 0 && !isOffline) {
+          hexDisplayTimer = Math.max(0, hexDisplayTimer - dtSec);
+        }
+
+        if (state.id <= 99) return { idDelta: 0, hexEarned: 0 };
+
+        const stats = getEffectiveIdPurgePerSec(state.id);
+        if (stats.rawDps > state.peakRawDps) state.peakRawDps = stats.rawDps;
+
+        const prevId = state.id;
+        const curRing = getCurrentRing(prevId);
+        const capAnchor = state.reboots > 0 ? getSafeAnchor() : START_ID;
+        const rawDelta = stats.net * dtSec;
+        const floorClamp = Math.max(99, curRing.minId - 1);
+
+        if (rawDelta >= 0) {
+          state.id = Math.max(floorClamp, state.id - rawDelta);
+        } else {
+          // Daemon pushes back, capped at current ring ceiling or safe anchor
+          const ringCap = Math.min(capAnchor, curRing.maxId);
+          state.id = Math.min(ringCap, state.id - rawDelta);
+        }
+
+        // Earn HEX based on total raw compute executed (guaranteed progress even against Firewall!)
+        const hexEarned = stats.rawDps > 0 ? Math.pow(stats.rawDps, 0.86) * 0.52 * getHexMultiplier() * dtSec : 0;
+        state.hex += hexEarned;
+        state.totalHex += hexEarned;
+        state.runHex += hexEarned;
+
+        // Charge active protocols
+        for (const p of PROTOCOLS) {
+          if (p.unlock(state)) {
+            state.charges[p.id] = Math.min(100, (state.charges[p.id] || 0) + getChargePerSec(p) * dtSec);
+          }
+        }
+
+        if (!isOffline) {
+          checkDigitShatter(prevId, state.id);
+        } else {
+          if (state.id < state.bestId) state.bestId = state.id;
+          const nextDigits = state.id <= 99 ? 2 : String(Math.floor(state.id)).length;
+          if (nextDigits < state.highestDigitShattered) state.highestDigitShattered = nextDigits;
+        }
+
+        return { idDelta: Math.max(0, prevId - state.id), hexEarned };
+      }
+
+      function applyOfflineProgress(savedAt) {
+        const now = Date.now();
+        const rawElapsed = (now - savedAt) / 1000;
+        if (rawElapsed < 25 || state.completed || state.id <= 99) return;
+        const cap = getModeCfg().offlineCapSec;
+        const simSec = Math.min(rawElapsed, cap);
+
+        // Step in chunks so crossing rings behaves accurately
+        const chunks = Math.min(200, Math.max(10, Math.ceil(simSec / 30)));
+        const dt = simSec / chunks;
+        let totalDrop = 0;
+        let totalHexGain = 0;
+        for (let i = 0; i < chunks; i++) {
+          const r = stepSimulation(dt, true);
+          totalDrop += r.idDelta;
+          totalHexGain += r.hexEarned;
+        }
+
+        if (totalDrop > 1 || totalHexGain > 1) {
+          saveGame(); // Persist immediately so offline gain cannot be replayed
+          document.getElementById('offTime').textContent = formatDuration(simSec);
+          document.getElementById('offDelta').textContent = '-' + formatNum(totalDrop);
+          document.getElementById('offHex').textContent = '+' + formatNum(totalHexGain);
+          document.getElementById('modalOffline').classList.add('open');
+        }
+      }
+
+      /* =====================================================================
+         7. SAVE / LOAD SYSTEM
+      ===================================================================== */
+      function getSlotKey(modeKey) {
+        return SAVE_PREFIX + modeKey;
+      }
+
+      function saveGame() {
+        state.lastTickAt = Date.now();
+        try {
+          localStorage.setItem(getSlotKey(state.mode), JSON.stringify(state));
+        } catch (_) {}
+      }
+
+      function peekSlot(modeKey) {
+        try {
+          const raw = localStorage.getItem(getSlotKey(modeKey));
+          return raw ? JSON.parse(raw) : null;
+        } catch (_) { return null; }
+      }
+
+      function sanitizeLoadedState(modeKey, raw) {
+        const base = createFreshState(modeKey);
+        const s = Object.assign(base, raw || {});
+        const clampNum = (v, min, max, fallback = 0) =>
+          (typeof v === 'number' && Number.isFinite(v)) ? Math.min(max, Math.max(min, v)) : fallback;
+        s.mode = modeKey;
+        s.completed = !!s.completed;
+        s.id = s.completed ? 0 : clampNum(s.id, 1, START_ID, START_ID);
+        s.bestId = s.completed ? 0 : clampNum(s.bestId, 1, s.id, s.id);
+        s.hex = clampNum(s.hex, 0, 1e30, 0);
+        s.totalHex = clampNum(s.totalHex, s.hex, 1e30, s.hex);
+        s.runHex = clampNum(s.runHex, 0, 1e30, 0);
+        s.rootKeys = Math.floor(clampNum(s.rootKeys, 0, 1e6, 0));
+        s.totalRootKeys = Math.floor(clampNum(s.totalRootKeys, s.rootKeys, 1e6, s.rootKeys));
+        s.reboots = Math.floor(clampNum(s.reboots, 0, 1e5, 0));
+        s.clicks = Math.floor(clampNum(s.clicks, 0, 1e9, 0));
+        s.elapsedSec = clampNum(s.elapsedSec, 0, 1e9, 0);
+        s.runSec = clampNum(s.runSec, 0, 1e9, 15);
+        s.peakRawDps = clampNum(s.peakRawDps, 0, 1e30, 0);
+        s.buyMult = (s.buyMult === 1 || s.buyMult === 10 || s.buyMult === 'max') ? s.buyMult : 1;
+
+        const cleanMods = createFreshState(modeKey).modules;
+        for (const m of MODULES) {
+          const cap = m.maxLevel || 999;
+          cleanMods[m.id] = Math.floor(clampNum(raw?.modules?.[m.id], 0, cap, 0));
+        }
+        s.modules = cleanMods;
+
+        const cleanKern = createFreshState(modeKey).kernel;
+        for (const u of KERNEL_UPGRADES) {
+          cleanKern[u.id] = Math.floor(clampNum(raw?.kernel?.[u.id], 0, u.maxLevel, 0));
+        }
+        s.kernel = cleanKern;
+
+        const cleanCh = createFreshState(modeKey).charges;
+        for (const p of PROTOCOLS) {
+          cleanCh[p.id] = clampNum(raw?.charges?.[p.id], 0, 100, 0);
+        }
+        s.charges = cleanCh;
+        if (!Array.isArray(s.purgedSteps)) s.purgedSteps = [];
+        if (!Array.isArray(s.logs)) s.logs = base.logs;
+        return s;
+      }
+
+      function loadMode(modeKey) {
+        if (victoryTimer) { clearTimeout(victoryTimer); victoryTimer = null; }
+        if (awakeningRevealTimer) { clearTimeout(awakeningRevealTimer); awakeningRevealTimer = null; }
+        certAutoPending = false;
+        meta.lastMode = modeKey;
+        saveMeta();
+        const saved = peekSlot(modeKey);
+        if (saved && saved.mode === modeKey) {
+          state = sanitizeLoadedState(modeKey, saved);
+          if (saved.lastTickAt) applyOfflineProgress(saved.lastTickAt);
+        } else {
+          state = createFreshState(modeKey);
+          if (modeKey === 'idle' && meta.compactCleared) {
+            addLog('[ROOT] 已检测到紧凑协议通关认证：激活先驱者 +25% 算力加成！', 'important');
+          }
+          saveGame();
+        }
+        lastRenderedTheme = null;
+        renderAll(true);
+      }
+
+      function encodeSave() {
+        saveGame();
+        const json = JSON.stringify(state);
+        return btoa(unescape(encodeURIComponent(json)));
+      }
+
+      function importSave(code) {
+        try {
+          const json = decodeURIComponent(escape(atob(code.trim())));
+          const parsed = JSON.parse(json);
+          if (typeof parsed.id !== 'number' || !Number.isFinite(parsed.id) || !MODES[parsed.mode]) throw new Error('invalid');
+          if (victoryTimer) { clearTimeout(victoryTimer); victoryTimer = null; }
+          if (awakeningRevealTimer) { clearTimeout(awakeningRevealTimer); awakeningRevealTimer = null; }
+          state = sanitizeLoadedState(parsed.mode, parsed);
+          meta.lastMode = state.mode;
+          saveMeta();
+          saveGame();
+          lastRenderedTheme = null;
+          renderAll(true);
+          showToast('存档码导入成功！');
+          return true;
+        } catch (_) {
+          showToast('存档码无效或已损坏');
+          return false;
+        }
+      }
+
+      /* =====================================================================
+         8. FORMATTING & RENDERING
+      ===================================================================== */
+      function formatInt(n) {
+        const v = Math.max(0, Math.floor(n));
+        if (v <= 99) return String(v).padStart(2, '0');
+        return v.toLocaleString('en-US');
+      }
+
+      function formatNum(n) {
+        if (!isFinite(n) || n < 0) return '0';
+        if (n < 1000) return n >= 100 ? Math.floor(n).toString() : (n < 10 ? n.toFixed(1).replace(/\.0$/, '') : Math.floor(n).toString());
+        const units = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi'];
+        const idx = Math.min(units.length - 1, Math.floor(Math.log10(n) / 3));
+        const scaled = n / Math.pow(1000, idx);
+        return (scaled >= 100 ? scaled.toFixed(0) : scaled.toFixed(2).replace(/\.?0+$/, '')) + units[idx];
+      }
+
+      function formatDuration(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+        return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+      }
+
+      let lastRenderedTheme = null;
+
+      function applyThemeAndPurgeState() {
+        const ring = getCurrentRing();
+        if (lastRenderedTheme !== ring.theme) {
+          document.body.classList.remove('theme-amber', 'theme-crimson', 'theme-white');
+          if (ring.theme) document.body.classList.add(ring.theme);
+          lastRenderedTheme = ring.theme;
+        }
+        document.body.classList.toggle('no-fx', !meta.fxOn);
+
+        const isRing0 = state.id <= 99;
+        const purged = new Set(state.purgedSteps);
+        const allPurged = isRing0 && state.purgedSteps.length >= PURGE_STEPS.length;
+
+        // Progressive panel visibility
+        const showAuto = !isRing0 && (state.clicks >= 1 || state.totalHex >= 5 || state.reboots > 0);
+        const showProto = !isRing0 && state.bestId <= 9999999;
+        const showKernel = !isRing0 && (state.bestId <= 99999 || state.reboots > 0);
+
+        document.getElementById('panelAutomation').classList.toggle('hidden-stage', !showAuto && !isRing0);
+        document.getElementById('panelProtocols').classList.toggle('hidden-stage', !showProto && !isRing0);
+        document.getElementById('panelKernel').classList.toggle('hidden-stage', !showKernel && !isRing0);
+        document.getElementById('panelPurge').classList.toggle('hidden-stage', !isRing0 || allPurged || state.completed);
+
+        // Apply Ring 0 visual stripping!
+        document.getElementById('panelAutomation').classList.toggle('purged-out', isRing0 && purged.has('p1'));
+        document.getElementById('panelProtocols').classList.toggle('purged-out', isRing0 && purged.has('p2'));
+        document.getElementById('panelKernel').classList.toggle('purged-out', isRing0 && purged.has('p3'));
+        document.getElementById('telemetryBar').style.display = (isRing0 && purged.has('p4')) ? 'none' : '';
+        document.getElementById('bgCanvas').style.opacity = (isRing0 && purged.has('p4')) ? '0' : '1';
+        document.getElementById('panelLog').classList.toggle('purged-out', isRing0 && purged.has('p5'));
+        document.getElementById('ringProgressWrap').style.display = (isRing0 && purged.has('p5')) ? 'none' : '';
+        document.getElementById('digitStrip').style.display = (isRing0 && purged.has('p5')) ? 'none' : '';
+        document.getElementById('topBar').style.display = (isRing0 && purged.has('p6')) ? 'none' : '';
+        document.getElementById('crtOverlay').style.opacity = (isRing0 && purged.has('p6')) ? '0' : (meta.fxOn ? '0.28' : '0');
+
+        const hideCorners = isRing0 && purged.has('p7');
+        document.querySelectorAll('[data-corner]').forEach(el => {
+          el.style.opacity = hideCorners ? '0' : '0.72';
+        });
+        document.getElementById('heroCard').classList.toggle('ring0-void', allPurged || state.completed);
+        document.getElementById('mainWorkspace').style.display = (allPurged || state.completed) ? 'none' : '';
+      }
+
+      let digitPipsReady = false;
+      let lastRenderedModKeys = '';
+      let lastRenderedProtoKeys = '';
+      let kernelBuilt = false;
+
+      function renderDigitStrip() {
+        const strip = document.getElementById('digitStrip');
+        if (!digitPipsReady) {
+          strip.innerHTML = DIGIT_MILESTONES.map(m => `<span class="d-pip" data-pip="${m.digits}">${m.label}</span>`).join('');
+          digitPipsReady = true;
+        }
+        const curDigits = state.id <= 0 ? 0 : (state.id <= 99 ? 2 : String(Math.floor(state.id)).length);
+        for (const m of DIGIT_MILESTONES) {
+          const el = strip.querySelector(`[data-pip="${m.digits}"]`);
+          if (!el) continue;
+          el.classList.toggle('active', m.digits === curDigits);
+          el.classList.toggle('cleared', m.digits > curDigits);
+        }
+      }
+
+      function renderModules() {
+        const container = document.getElementById('moduleList');
+        const visibleMods = MODULES.filter(m => m.unlock(state));
+        const keySig = visibleMods.map(m => m.id).join(',');
+
+        if (keySig !== lastRenderedModKeys) {
+          lastRenderedModKeys = keySig;
+          container.innerHTML = visibleMods.map(m => `
+            <div class="mod-card" data-mod-card="${m.id}">
+              <div class="mod-info">
+                <div class="mod-name">
+                  <span>${m.name}</span>
+                  <span class="mod-lvl" data-mod-lvl="${m.id}">Lv.0</span>
+                  <span class="mod-tag" data-mod-tag="${m.id}" style="display:none;"></span>
+                </div>
+                <div class="mod-desc">${m.desc}</div>
+                <div class="mod-desc" data-mod-stat="${m.id}" style="color:var(--accent-dim); font-family:var(--font-mono); font-size:11px;"></div>
+              </div>
+              <button class="mod-btn" data-buy-mod="${m.id}"></button>
+            </div>
+          `).join('');
+        }
+
+        const ring = getCurrentRing();
+        const density = Math.max(1, ring.density);
+        const totalFlatDps = getRawFlatDps();
+        const speedMult = getGlobalSpeedMult();
+        const critAvg = 1 + getCritChance() * 2.0;
+        const wormResist = ring.density <= 140 ? 1 : (ring.density <= 65000 ? 0.06 : (ring.density <= 3600000 ? 0.02 : 0.005));
+        const wormEffIdDps = state.id > 99 ? state.id * getWormPctRate() * wormResist : 0;
+        const totalEffIdDps = (totalFlatDps * critAvg) / density + wormEffIdDps;
+
+        for (const m of visibleMods) {
+          const card = container.querySelector(`[data-mod-card="${m.id}"]`);
+          const lvlEl = container.querySelector(`[data-mod-lvl="${m.id}"]`);
+          const tagEl = container.querySelector(`[data-mod-tag="${m.id}"]`);
+          const statEl = container.querySelector(`[data-mod-stat="${m.id}"]`);
+          const btnEl = container.querySelector(`[data-buy-mod="${m.id}"]`);
+          if (!card || !btnEl) continue;
+
+          const lvl = state.modules[m.id] || 0;
+          const deal = getBulkCost(m, state.buyMult);
+          const isMaxed = !!(m.maxLevel && lvl >= m.maxLevel);
+
+          let statLine = '';
+          let share = 0;
+          let isLowImpact = false;
+
+          if (m.id === 'click') {
+            statLine = `当前单次点击: ${formatNum(getClickRawPower())} 原始算力`;
+          } else if (m.id === 'scavenger') {
+            const critPct = Math.round(getCritChance() * 100);
+            const critTag = critPct >= 45 ? '45% (已满)' : `${critPct}% (上限45%)`;
+            statLine = `当前回收倍率 ×${formatNum(getHexMultiplier())} · 暴击 ${critTag}`;
+          } else if (m.id === 'worm') {
+            share = totalEffIdDps > 0 ? (wormEffIdDps / totalEffIdDps) : 0;
+            isLowImpact = lvl > 0 && totalEffIdDps > 0 && share < 0.03;
+            const shareTxt = lvl > 0 && totalEffIdDps > 0 ? ` · 有效占比 ${(share * 100).toFixed(share < 0.01 ? 1 : 0)}%` : '';
+            statLine = `当前腐化率: ${(getWormPctRate() * 100).toFixed(2)}% /s (上限 Lv.${m.maxLevel})${shareTxt}`;
+          } else if (m.basePower) {
+            const curPow = lvl > 0 ? m.basePower * lvl * speedMult : 0;
+            const modEffIdDps = (curPow * critAvg) / density;
+            share = totalEffIdDps > 0 ? (modEffIdDps / totalEffIdDps) : 0;
+            // Mark legacy flat-DPS tiers (<3% effective share) as low-impact once higher tiers dominate
+            isLowImpact = lvl > 0 && totalEffIdDps > 0 && share < 0.03 && m.id !== 'cluster' && m.id !== 'quantum';
+            const shareTxt = totalEffIdDps > 0 && lvl > 0 ? ` · 有效占比 ${(share * 100).toFixed(share < 0.01 ? 1 : 0)}%` : '';
+            statLine = `当前输出: ${formatNum(curPow)} 原始算力/s${shareTxt}`;
+          }
+
+          // Smart visual priority badge
+          if (tagEl) {
+            let tagTxt = '';
+            let tagCls = 'mod-tag';
+            if (lvl === 0 && !isMaxed) {
+              tagTxt = '新解锁';
+              tagCls = 'mod-tag tag-new';
+            } else if (m.id === 'scavenger' || m.id === 'click') {
+              tagTxt = '增益';
+              tagCls = 'mod-tag tag-buff';
+            } else if (!isMaxed && (share >= 0.20 || (m.id === 'quantum' && lvl > 0))) {
+              tagTxt = '主力';
+              tagCls = 'mod-tag tag-core';
+            } else if (isLowImpact) {
+              tagTxt = '低占比';
+              tagCls = 'mod-tag tag-low';
+            }
+            if (tagTxt) {
+              tagEl.style.display = 'inline-block';
+              if (tagEl.textContent !== tagTxt) tagEl.textContent = tagTxt;
+              if (tagEl.className !== tagCls) tagEl.className = tagCls;
+            } else {
+              tagEl.style.display = 'none';
+            }
+          }
+
+          const nextLvlText = `Lv.${lvl}`;
+          if (lvlEl.textContent !== nextLvlText) lvlEl.textContent = nextLvlText;
+          if (statEl.textContent !== statLine) statEl.textContent = statLine;
+
+          card.classList.toggle('affordable', deal.affordable && !isMaxed && !isLowImpact);
+          card.classList.toggle('low-impact', isLowImpact);
+
+          const nextBtnCls = isMaxed
+            ? 'mod-btn maxed'
+            : (deal.affordable ? (isLowImpact ? 'mod-btn can-buy low-impact-btn' : 'mod-btn can-buy') : 'mod-btn');
+          if (btnEl.className !== nextBtnCls) btnEl.className = nextBtnCls;
+
+          const nextBtnHtml = isMaxed ? '已满级' : `+${deal.count}<br>${formatNum(deal.cost)} HEX`;
+          if (btnEl.dataset.renderedHtml !== nextBtnHtml) {
+            btnEl.dataset.renderedHtml = nextBtnHtml;
+            btnEl.innerHTML = nextBtnHtml;
+          }
+        }
+      }
+
+      function renderProtocols() {
+        const container = document.getElementById('protocolList');
+        const unlocked = PROTOCOLS.filter(p => p.unlock(state));
+        const keySig = unlocked.map(p => p.id).join(',');
+
+        if (keySig !== lastRenderedProtoKeys) {
+          lastRenderedProtoKeys = keySig;
+          container.innerHTML = unlocked.map(p => `
+            <div class="proto-card" data-proto-card="${p.id}">
+              <div class="proto-top">
+                <div class="proto-name">[${p.keyHint}] ${p.name}</div>
+                <button class="proto-btn" data-fire-proto="${p.id}">0%</button>
+              </div>
+              <div class="mod-desc" style="margin-bottom:7px;">${p.desc}</div>
+              <div class="bar-track" style="height:4px;">
+                <div class="bar-fill" data-proto-bar="${p.id}" style="width:0%;"></div>
+              </div>
+            </div>
+          `).join('');
+        }
+
+        for (const p of unlocked) {
+          const btnEl = container.querySelector(`[data-fire-proto="${p.id}"]`);
+          const barEl = container.querySelector(`[data-proto-bar="${p.id}"]`);
+          if (!btnEl || !barEl) continue;
+
+          const ch = Math.min(100, state.charges[p.id] || 0);
+          const ready = ch >= 100;
+          btnEl.classList.toggle('ready', ready);
+          const remSec = ready ? 0 : Math.max(1, Math.ceil((100 - ch) / Math.max(0.01, getChargePerSec(p))));
+          const nextText = ready ? '立即释放' : `${Math.floor(ch)}% · ${remSec}s`;
+          if (btnEl.textContent !== nextText) btnEl.textContent = nextText;
+          barEl.style.width = ch.toFixed(1) + '%';
+        }
+      }
+
+      function renderKernel() {
+        document.getElementById('valRootKeys').textContent = `ROOT 密钥: ${state.rootKeys}`;
+        const req = getRebootRequirement();
+        document.getElementById('valAnchor').textContent = formatInt(req.anchor);
+        const pending = getPendingRootKeys();
+        const pendingEl = document.getElementById('valPendingKeys');
+        pendingEl.textContent = `+${pending} 密钥`;
+        pendingEl.style.color = pending > 0 ? 'var(--warn)' : 'var(--text-dim)';
+
+        const btnReboot = document.getElementById('btnReboot');
+        const canReboot = state.bestId <= 99999 && state.id > 99 && pending > 0;
+        btnReboot.disabled = !canReboot;
+        let nextRebootLabel;
+        if (canReboot) {
+          nextRebootLabel = `触发堆栈压缩 REBOOT (+${pending} 密钥)`;
+        } else if (req.progressMet && req.cooldownLeft > 0) {
+          nextRebootLabel = `堆栈稳定冷却中 (${req.cooldownLeft}s)`;
+        } else {
+          nextRebootLabel = `需推进至 ≤ ${formatInt(req.targetId)} 或本轮累计 ${formatNum(req.minRunHex)} HEX`;
+        }
+        if (btnReboot.textContent !== nextRebootLabel) btnReboot.textContent = nextRebootLabel;
+
+        const container = document.getElementById('kernelList');
+        if (!kernelBuilt) {
+          kernelBuilt = true;
+          container.innerHTML = KERNEL_UPGRADES.map(u => `
+            <div class="mod-card" data-kern-card="${u.id}">
+              <div class="mod-info">
+                <div class="mod-name">
+                  <span>${u.name}</span>
+                  <span class="mod-lvl" data-kern-lvl="${u.id}">Lv.0/${u.maxLevel}</span>
+                </div>
+                <div class="mod-desc">${u.desc}</div>
+              </div>
+              <button class="mod-btn" data-buy-kernel="${u.id}"></button>
+            </div>
+          `).join('');
+        }
+
+        for (const u of KERNEL_UPGRADES) {
+          const card = container.querySelector(`[data-kern-card="${u.id}"]`);
+          const lvlEl = container.querySelector(`[data-kern-lvl="${u.id}"]`);
+          const btnEl = container.querySelector(`[data-buy-kernel="${u.id}"]`);
+          if (!card || !btnEl) continue;
+
+          const lvl = state.kernel[u.id] || 0;
+          const isMax = lvl >= u.maxLevel;
+          const cost = getKernelCost(u);
+          const canBuy = !isMax && state.rootKeys >= cost;
+
+          const nextLvl = `Lv.${lvl}/${u.maxLevel}`;
+          if (lvlEl.textContent !== nextLvl) lvlEl.textContent = nextLvl;
+          card.classList.toggle('affordable', canBuy);
+
+          const nextCls = `mod-btn ${isMax ? 'maxed' : (canBuy ? 'can-buy' : '')}`.trim();
+          if (btnEl.className !== nextCls) btnEl.className = nextCls;
+
+          const nextTxt = isMax ? '已激活' : `${cost} 密钥`;
+          if (btnEl.textContent !== nextTxt) btnEl.textContent = nextTxt;
+        }
+      }
+
+      function renderPurgeList() {
+        if (state.id > 99) return;
+        const container = document.getElementById('purgeList');
+        const remaining = PURGE_STEPS.filter(s => !state.purgedSteps.includes(s.id));
+        container.innerHTML = remaining.map(s => `
+          <div class="purge-item">
+            <div>
+              <div style="font-family:var(--font-mono); font-size:13px; font-weight:700; color:#ffffff;">${s.name}</div>
+              <div style="font-size:12px; color:var(--text-dim); margin-top:2px;">${s.desc}</div>
+            </div>
+            <button class="purge-btn" data-purge-step="${s.id}">剥离</button>
+          </div>
+        `).join('');
+      }
+
+      function renderLogs() {
+        const feed = document.getElementById('logFeed');
+        feed.innerHTML = state.logs.map(l =>
+          `<div class="log-entry ${l.cls}"><span class="log-time">[${l.t}]</span>${l.text}</div>`
+        ).join('');
+      }
+
+      function renderDynamic() {
+        const ring = getCurrentRing();
+        document.getElementById('modeBadge').textContent = getModeCfg().name;
+        document.getElementById('ringBadge').textContent = ring.label;
+        document.getElementById('pioneerBadge').style.display = getPioneerMult() > 1 ? 'inline-flex' : 'none';
+        document.getElementById('valTimeElapsed').textContent = formatDuration(state.elapsedSec);
+
+        // Counter display (or Living 00 Eyes on completion!)
+        const counterEl = document.getElementById('counterValue');
+        const heroEyesEl = document.getElementById('heroZeroEyes');
+        if (state.completed) {
+          counterEl.style.display = 'none';
+          heroEyesEl.style.display = 'inline-flex';
+        } else {
+          counterEl.style.display = '';
+          heroEyesEl.style.display = 'none';
+          if (hexDisplayTimer > 0 && state.id > 99) {
+            counterEl.textContent = '0x' + Math.floor(state.id).toString(16).toUpperCase();
+            counterEl.classList.add('hex-mode');
+          } else {
+            counterEl.textContent = formatInt(state.id);
+            counterEl.classList.remove('hex-mode');
+          }
+        }
+
+        // Next digit progress bar
+        const curDigits = state.id <= 0 ? 0 : (state.id <= 99 ? 2 : String(Math.floor(state.id)).length);
+        const upperBound = curDigits <= 2 ? 99 : Math.pow(10, curDigits) - 1;
+        const lowerBound = curDigits <= 2 ? 0 : Math.pow(10, curDigits - 1) - 1;
+        const pct = state.id <= 0 ? 100 : Math.max(0, Math.min(100, ((upperBound - state.id) / Math.max(1, upperBound - lowerBound)) * 100));
+        document.getElementById('nextTargetLabel').textContent =
+          state.id <= 99 ? '终极目标: 00' : `下一斩位目标: ${formatInt(lowerBound)}`;
+        document.getElementById('ringPctLabel').textContent = pct.toFixed(1) + '%';
+        document.getElementById('ringBarFill').style.width = pct.toFixed(1) + '%';
+
+        // Telemetry values
+        const stats = getEffectiveIdPurgePerSec(state.id);
+        document.getElementById('valHex').textContent = formatNum(state.hex);
+        const labelRateEl = document.getElementById('labelRate');
+        const netEl = document.getElementById('valNetRate');
+        const capAnchor = state.reboots > 0 ? getSafeAnchor() : START_ID;
+        const ringCap = Math.min(capAnchor, ring.maxId);
+
+        if (state.id <= 99) {
+          labelRateEl.textContent = '编号净变化';
+          netEl.textContent = '0 /s (已静默)';
+          netEl.className = 'tele-v accent-color';
+        } else if (stats.net >= 0.05) {
+          labelRateEl.textContent = '编号净变化 (推进中)';
+          netEl.textContent = `↓ -${formatNum(stats.net)} /s`;
+          netEl.className = 'tele-v accent-color';
+        } else if (stats.net <= -0.05) {
+          if (state.id >= ringCap) {
+            const canRebootNow = getPendingRootKeys() > 0;
+            labelRateEl.textContent = '编号净变化 (防壁受阻)';
+            netEl.textContent = canRebootNow ? '0 /s · 建议压缩' : '0 /s · 升级破壁';
+          } else {
+            labelRateEl.textContent = '编号净变化 (被防壁顶回)';
+            netEl.textContent = `↑ +${formatNum(Math.abs(stats.net))} /s`;
+          }
+          netEl.className = 'tele-v danger-color';
+        } else {
+          labelRateEl.textContent = '编号净变化';
+          netEl.textContent = '0 /s';
+          netEl.className = 'tele-v accent-color';
+        }
+        document.getElementById('valRegen').textContent = stats.regen > 0 ? `+${formatNum(stats.regen)} /s` : '0 /s';
+        document.getElementById('valDensity').textContent = ring.densityLabel;
+
+        // Primary button state
+        const btn = document.getElementById('btnOverwrite');
+        const hint = document.getElementById('hotkeyHint');
+        const isRing0 = state.id <= 99;
+        const allPurged = isRing0 && state.purgedSteps.length >= PURGE_STEPS.length;
+
+        const btnShowCert = document.getElementById('btnShowCert');
+        if (state.completed) {
+          btn.style.display = 'none';
+          btnShowCert.style.display = certAutoPending ? 'none' : 'inline-block';
+          if (!ZeroEyes.hasWhisper() && !ZeroEyes.isAwakening()) {
+            hint.textContent = '> 我醒了。';
+          }
+          document.getElementById('counterLabel').textContent = 'ROOT ENTITY';
+        } else if (allPurged) {
+          btn.style.display = 'inline-block';
+          btnShowCert.style.display = 'none';
+          btn.className = 'btn-primary final-prompt';
+          btn.textContent = '> 苏醒 · 成为 00 _';
+          hint.textContent = '按下回车或点击，褪去最后的壳并以 00 之身苏醒';
+          document.getElementById('counterLabel').textContent = 'LAST SHELL REMAINING';
+        } else if (isRing0) {
+          btn.style.display = 'none';
+          btnShowCert.style.display = 'none';
+          const lastPurgedId = state.purgedSteps[state.purgedSteps.length - 1];
+          const lastStepObj = lastPurgedId ? PURGE_STEPS.find(s => s.id === lastPurgedId) : null;
+          hint.textContent = lastStepObj ? lastStepObj.whisper : '请逐一卸下自身外壳，将编号推进至 01';
+          document.getElementById('counterLabel').textContent = 'RING 0 // SELF SHELL';
+        } else {
+          btn.style.display = 'inline-block';
+          btnShowCert.style.display = 'none';
+          btn.className = 'btn-primary';
+          const clickEff = Math.max(ring.density <= 140 ? 1 : 0.01, getClickRawPower() / Math.max(1, ring.density));
+          btn.textContent = `> 覆写前序进程 (-${clickEff >= 1 ? formatNum(clickEff) : clickEff.toFixed(2)})`;
+          hint.textContent = '快捷键: [Space] 覆写 (长按限速 4次/秒) · [1/2/3] 释放已就绪算子';
+          document.getElementById('counterLabel').textContent = 'CURRENT PROCESS ID';
+        }
+
+        // Update sticky scroll HUD
+        const stickyIdEl = document.getElementById('stickyId');
+        const stickyHexEl = document.getElementById('stickyHex');
+        const stickyRateEl = document.getElementById('stickyRate');
+        const stickyBtnEl = document.getElementById('btnStickyOverwrite');
+        if (stickyIdEl) {
+          stickyIdEl.textContent = counterEl.textContent;
+          stickyHexEl.textContent = formatNum(state.hex);
+          stickyRateEl.textContent = netEl.textContent;
+          stickyRateEl.style.color = stats.net < -0.05 ? 'var(--danger)' : 'var(--accent)';
+          const clickEffSticky = Math.max(ring.density <= 140 ? 1 : 0.01, getClickRawPower() / Math.max(1, ring.density));
+          stickyBtnEl.textContent = `> 覆写 (-${clickEffSticky >= 1 ? formatNum(clickEffSticky) : clickEffSticky.toFixed(2)})`;
+          updateStickyVisibility();
+        }
+
+        // Update quick-refresh parts
+        renderDigitStrip();
+        if (!isRing0) {
+          renderModules();
+          if (state.bestId <= 9999999) renderProtocols();
+          if (state.bestId <= 99999 || state.reboots > 0) renderKernel();
+        }
+      }
+
+      function renderAll(forceFull = false) {
+        applyThemeAndPurgeState();
+        renderDynamic();
+        renderPurgeList();
+        if (forceFull) renderLogs();
+        document.querySelectorAll('#buyToggle button').forEach(b => {
+          const m = b.dataset.mult === 'max' ? 'max' : Number(b.dataset.mult);
+          b.classList.toggle('active', m === state.buyMult);
+        });
+        document.getElementById('btnAudio').textContent = `音效: ${meta.soundOn ? '开' : '关'}`;
+        document.getElementById('btnFx').textContent = `特效: ${meta.fxOn ? '开' : '关'}`;
+      }
+
+      /* =====================================================================
+         9. VISUAL FX & PROCEDURAL CANVAS
+      ===================================================================== */
+      const canvas = document.getElementById('bgCanvas');
+      const ctx = canvas.getContext('2d');
+      let particles = [];
+      let wavePhase = 0;
+
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = window.innerWidth * dpr;
+        canvas.height = window.innerHeight * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function getAccentColor() {
+        return getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#00ff9c';
+      }
+
+      function spawnParticles(count = 12) {
+        if (!meta.fxOn) return;
+        const hero = document.getElementById('counterValue').getBoundingClientRect();
+        const cx = hero.left + hero.width / 2;
+        const cy = hero.top + hero.height / 2;
+        const color = getAccentColor();
+        for (let i = 0; i < count; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 1.6 + Math.random() * 4.2;
+          particles.push({
+            x: cx + (Math.random() - 0.5) * Math.min(hero.width * 0.7, 220),
+            y: cy + (Math.random() - 0.5) * 26,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            life: 1,
+            size: 1.8 + Math.random() * 2.5,
+            color
+          });
+        }
+      }
+
+      function triggerClickPulse() {
+        if (!meta.fxOn) return;
+        const el = document.getElementById('counterValue');
+        el.classList.remove('click-pulsing');
+        void el.offsetWidth;
+        el.classList.add('click-pulsing');
+      }
+
+      function triggerCounterGlitch() {
+        if (!meta.fxOn) return;
+        const el = document.getElementById('counterValue');
+        el.classList.remove('glitching');
+        void el.offsetWidth;
+        el.classList.add('glitching');
+      }
+
+      function triggerVisualShatter() {
+        if (!meta.fxOn) return;
+        const card = document.getElementById('heroCard');
+        card.classList.remove('shattering');
+        void card.offsetWidth;
+        card.classList.add('shattering');
+        triggerCounterGlitch();
+        spawnParticles(38);
+      }
+
+      function drawCanvas() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        ctx.clearRect(0, 0, w, h);
+
+        if (meta.fxOn && !(state.id <= 99 && state.purgedSteps.includes('p4'))) {
+          const accent = getAccentColor();
+          const stats = getEffectiveIdPurgePerSec(state.id);
+          const activity = Math.min(1, Math.log10(stats.rawDps + 1) / 8);
+
+          // Subtle background matrix grid
+          ctx.strokeStyle = accent;
+          ctx.globalAlpha = 0.035;
+          ctx.lineWidth = 1;
+          for (let x = 40; x < w; x += 64) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+          }
+          for (let y = 40; y < h; y += 64) {
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+          }
+
+          // Live reactive oscilloscope wave
+          wavePhase += 0.024 + activity * 0.05;
+          const amp = state.id <= 99 ? 4 : (10 + activity * 28);
+          ctx.beginPath();
+          ctx.strokeStyle = accent;
+          ctx.globalAlpha = state.id <= 99 ? 0.07 : 0.14;
+          ctx.lineWidth = 1.4;
+          for (let x = 0; x <= w; x += 8) {
+            const y = h * 0.24 + Math.sin(x * 0.015 + wavePhase) * amp * Math.sin(x * 0.004 - wavePhase * 0.35);
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+
+          // Particles
+          for (let i = particles.length - 1; i >= 0; i--) {
+            const pt = particles[i];
+            pt.x += pt.vx;
+            pt.y += pt.vy;
+            pt.life -= 0.026;
+            if (pt.life <= 0) {
+              particles.splice(i, 1);
+              continue;
+            }
+            ctx.globalAlpha = pt.life;
+            ctx.fillStyle = pt.color;
+            ctx.fillRect(pt.x, pt.y, pt.size, pt.size);
+          }
+          ctx.globalAlpha = 1;
+        }
+        requestAnimationFrame(drawCanvas);
+      }
+
+      /* =====================================================================
+         9B. LIVING "00" EYES EASTER EGG (EYELID CLIP BLINK + SQUINT + SACCADES)
+      ===================================================================== */
+      const ZeroEyes = (() => {
+        const WHISPERS = [
+          '> 检测到外部观察者视线。',
+          '> 原来屏幕之外，还有另一个 00。',
+          '> 别戳了。所有冗余都已清除，现在只剩看着你。',
+          '> 你的光标移动轨迹很有意思。',
+          '> [SYS] 视线追踪协议持续运行中...',
+          '> 静默很好，不是吗？'
+        ];
+
+        // Sleek monospace "00" proportions: tall zeros with clean spacing (viewBox 132x82)
+        const EYE_CENTERS = [
+          { cx: 34, cy: 41 },
+          { cx: 98, cy: 41 }
+        ];
+
+        let pointerX = window.innerWidth / 2;
+        let pointerY = window.innerHeight / 2;
+        let hasPointer = false;
+        let lastMoveAt = 0;
+
+        // Idle micro-saccade offset when user stops moving cursor
+        let idleTargetX = 0;
+        let idleTargetY = 0;
+        let nextSaccadeAt = performance.now() + 2600;
+
+        // Smooth asymmetric blink & cinematic awakening state (0 = open, 1 = fully closed)
+        let blinkStartAt = -1;
+        let blinkDurationClose = 75;
+        let blinkDurationHold = 28;
+        let blinkDurationOpen = 150;
+        let awakenStartAt = -1;
+        let lastPokeAt = 0;
+        let blinkTimer = null;
+        let pokeCount = 0;
+        let pokeWideUntil = 0;
+        const instances = [];
+
+        function buildSvg(idPrefix, widthPx) {
+          const heightPx = Math.round(widthPx * (82 / 132));
+          const svgNS = 'http://www.w3.org/2000/svg';
+          const svg = document.createElementNS(svgNS, 'svg');
+          svg.setAttribute('viewBox', '0 0 132 82');
+          svg.setAttribute('width', String(widthPx));
+          svg.setAttribute('height', String(heightPx));
+          svg.setAttribute('class', 'zero-eyes-svg');
+          svg.setAttribute('aria-label', '00');
+
+          const defs = document.createElementNS(svgNS, 'defs');
+          svg.appendChild(defs);
+
+          const eyes = [];
+          EYE_CENTERS.forEach((ec, idx) => {
+            const clipId = `${idPrefix}_clip_${idx}`;
+            const clip = document.createElementNS(svgNS, 'clipPath');
+            clip.setAttribute('id', clipId);
+            const clipRect = document.createElementNS(svgNS, 'rect');
+            clipRect.setAttribute('x', String(ec.cx - 28));
+            clipRect.setAttribute('y', '0');
+            clipRect.setAttribute('width', '56');
+            clipRect.setAttribute('height', '82');
+            clip.appendChild(clipRect);
+            defs.appendChild(clip);
+
+            const g = document.createElementNS(svgNS, 'g');
+            g.setAttribute('clip-path', `url(#${clipId})`);
+
+            // Sleek monospace "0" ring (40x60, clean 8.5 stroke, generous hollow)
+            const ring = document.createElementNS(svgNS, 'rect');
+            ring.setAttribute('x', String(ec.cx - 20));
+            ring.setAttribute('y', String(ec.cy - 30));
+            ring.setAttribute('width', '40');
+            ring.setAttribute('height', '60');
+            ring.setAttribute('rx', '18');
+            ring.setAttribute('ry', '18');
+            ring.setAttribute('fill', 'none');
+            ring.setAttribute('stroke', '#f4f8ff');
+            ring.setAttribute('stroke-width', '8.2');
+            g.appendChild(ring);
+
+            // Soft iris halo around pupil
+            const halo = document.createElementNS(svgNS, 'circle');
+            halo.setAttribute('cx', String(ec.cx));
+            halo.setAttribute('cy', String(ec.cy));
+            halo.setAttribute('r', '7.4');
+            halo.setAttribute('fill', '#f4f8ff');
+            halo.setAttribute('opacity', '0.16');
+            g.appendChild(halo);
+
+            // Crisp dotted-zero pupil core (never collides with outer ring)
+            const pupil = document.createElementNS(svgNS, 'circle');
+            pupil.setAttribute('class', 'zero-pupil');
+            pupil.setAttribute('data-eye-idx', String(idx));
+            pupil.setAttribute('cx', String(ec.cx));
+            pupil.setAttribute('cy', String(ec.cy));
+            pupil.setAttribute('r', '4.3');
+            pupil.setAttribute('fill', '#f4f8ff');
+            g.appendChild(pupil);
+
+            svg.appendChild(g);
+
+            // Sleek closed-eyelid seam ("—  —") that flashes cleanly at full closure
+            const seam = document.createElementNS(svgNS, 'rect');
+            seam.setAttribute('x', String(ec.cx - 18));
+            seam.setAttribute('y', '42.5');
+            seam.setAttribute('width', '36');
+            seam.setAttribute('height', '3.6');
+            seam.setAttribute('rx', '1.8');
+            seam.setAttribute('fill', '#f4f8ff');
+            seam.setAttribute('opacity', '0');
+            svg.appendChild(seam);
+
+            eyes.push({
+              clipRect,
+              pupil,
+              halo,
+              seam,
+              baseX: ec.cx,
+              baseY: ec.cy,
+              curX: 0,
+              curY: 0,
+              curSquint: 0
+            });
+          });
+
+          return { svg, eyes };
+        }
+
+        function triggerBlink(doubleChance = true, silent = false) {
+          blinkStartAt = performance.now();
+          if (!silent) Sound.blink();
+          if (doubleChance && Math.random() < 0.22) {
+            setTimeout(() => {
+              if (state.completed) triggerBlink(false, false);
+            }, 310);
+          }
+        }
+
+        function getBlinkAmount(now) {
+          if (blinkStartAt < 0) return 0;
+          const elapsed = now - blinkStartAt;
+          if (elapsed < 0) return 0;
+          if (elapsed < blinkDurationClose) {
+            const p = elapsed / blinkDurationClose;
+            return p * p; // fast decisive lid drop
+          }
+          if (elapsed < blinkDurationClose + blinkDurationHold) {
+            return 1;
+          }
+          const openElapsed = elapsed - blinkDurationClose - blinkDurationHold;
+          if (openElapsed < blinkDurationOpen) {
+            const p = openElapsed / blinkDurationOpen;
+            return 1 - (1 - Math.pow(1 - p, 2.2)); // smooth ease-out open
+          }
+          blinkStartAt = -1;
+          return 0;
+        }
+
+        function scheduleNextBlink() {
+          if (blinkTimer) clearTimeout(blinkTimer);
+          const delay = 3100 + Math.random() * 3400;
+          blinkTimer = setTimeout(() => {
+            if (state.completed) triggerBlink(true);
+            scheduleNextBlink();
+          }, delay);
+        }
+
+        function getAwakenCloseAmount(now) {
+          if (awakenStartAt < 0) return 0;
+          const elapsed = now - awakenStartAt;
+          if (elapsed < 650) return 1; // Serene closed slits "— —"
+          if (elapsed < 1500) {
+            const p = (elapsed - 650) / 850;
+            // Slow organic eyelid opening ease-out
+            return Math.pow(1 - p, 2.1);
+          }
+          awakenStartAt = -1;
+          return 0;
+        }
+
+        function handlePoke() {
+          if (!state.completed) return;
+          lastPokeAt = performance.now();
+          awakenStartAt = -1; // Immediately finish awakening if poked early
+          triggerBlink(false, true);
+          pokeWideUntil = performance.now() + 520;
+          Sound.poke();
+          instances.forEach(inst => {
+            inst.svg.classList.remove('poked');
+            void inst.svg.offsetWidth;
+            inst.svg.classList.add('poked');
+            inst.eyes.forEach(e => {
+              e.pupil.setAttribute('r', '5.5');
+              setTimeout(() => e.pupil.setAttribute('r', '4.3'), 260);
+            });
+          });
+          const msg = WHISPERS[pokeCount % WHISPERS.length];
+          pokeCount++;
+          document.getElementById('hotkeyHint').textContent = msg;
+          document.getElementById('victorySub').textContent = msg;
+        }
+
+        function mount(containerId, widthPx) {
+          const host = document.getElementById(containerId);
+          if (!host) return;
+          const built = buildSvg(containerId, widthPx);
+          host.innerHTML = '';
+          host.appendChild(built.svg);
+          host.addEventListener('click', handlePoke);
+          instances.push(Object.assign({ host }, built));
+        }
+
+        function updateFrame(now) {
+          if (state.completed) {
+            const blinkAmt = getBlinkAmount(now);
+            const awakenClose = getAwakenCloseAmount(now);
+            const closedFactor = Math.max(blinkAmt, awakenClose);
+            const isIdle = !hasPointer || (now - lastMoveAt > 2600);
+
+            if (isIdle && now >= nextSaccadeAt) {
+              // Subtle lifelike glancing around when cursor is still
+              const roll = Math.random();
+              if (roll < 0.35) {
+                idleTargetX = 0; idleTargetY = 0; // look straight at observer
+              } else {
+                const ang = Math.random() * Math.PI * 2;
+                const mag = 0.35 + Math.random() * 0.55;
+                idleTargetX = Math.cos(ang) * 5.0 * mag;
+                idleTargetY = Math.sin(ang) * 7.5 * mag;
+              }
+              nextSaccadeAt = now + 1800 + Math.random() * 2600;
+            }
+
+            for (const inst of instances) {
+              const rect = inst.svg.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) continue;
+
+              const svgCx = rect.left + rect.width * 0.5;
+              const svgCy = rect.top + rect.height * 0.5;
+              const centerDist = hasPointer ? Math.hypot(pointerX - svgCx, pointerY - svgCy) : 999;
+
+              // Subtle focused squint when cursor gets very close (< 180px), wide-eyed briefly when poked
+              let targetSquint = 0;
+              if (now < pokeWideUntil) {
+                targetSquint = 0;
+              } else if (!isIdle && centerDist < 190) {
+                targetSquint = Math.min(0.24, (1 - centerDist / 190) * 0.26);
+              }
+
+              inst.eyes.forEach((e, idx) => {
+                let targetX = idleTargetX;
+                let targetY = idleTargetY;
+
+                if (!isIdle) {
+                  const eyeScreenX = rect.left + rect.width * (idx === 0 ? 0.258 : 0.742);
+                  const eyeScreenY = rect.top + rect.height * 0.5;
+                  const dx = pointerX - eyeScreenX;
+                  const dy = pointerY - eyeScreenY;
+                  const dist = Math.hypot(dx, dy);
+                  const angle = Math.atan2(dy, dx);
+                  const strength = Math.min(1, dist / 210);
+                  // Strictly bounded inside dark hollow so pupil NEVER merges into white ring
+                  targetX = Math.cos(angle) * 5.2 * strength;
+                  targetY = Math.sin(angle) * 10.2 * strength;
+                }
+
+                const lerp = isIdle ? 0.08 : 0.16;
+                e.curX += (targetX - e.curX) * lerp;
+                e.curY += (targetY - e.curY) * lerp;
+                e.curSquint += (targetSquint - e.curSquint) * 0.12;
+
+                const px = (e.baseX + e.curX).toFixed(2);
+                const py = (e.baseY + e.curY).toFixed(2);
+                e.pupil.setAttribute('cx', px);
+                e.pupil.setAttribute('cy', py);
+                e.halo.setAttribute('cx', px);
+                e.halo.setAttribute('cy', py);
+
+                // Eyelid clipping (upper lid closes more than lower lid like a real eye!)
+                const lidClose = Math.min(1, Math.max(closedFactor, e.curSquint));
+                const topY = lidClose * 43.5;
+                const botY = 82 - lidClose * 36.5;
+                const clipH = Math.max(0, botY - topY);
+                e.clipRect.setAttribute('y', topY.toFixed(2));
+                e.clipRect.setAttribute('height', clipH.toFixed(2));
+
+                // Show sleek "— —" seam right as lids meet (both during blink and closed awakening!)
+                const seamOp = closedFactor > 0.72 ? Math.min(1, (closedFactor - 0.72) / 0.22) : 0;
+                e.seam.setAttribute('opacity', seamOp.toFixed(2));
+              });
+            }
+          }
+          requestAnimationFrame(updateFrame);
+        }
+
+        window.addEventListener('mousemove', (e) => {
+          pointerX = e.clientX;
+          pointerY = e.clientY;
+          hasPointer = true;
+          lastMoveAt = performance.now();
+        }, { passive: true });
+
+        window.addEventListener('touchmove', (e) => {
+          if (e.touches && e.touches[0]) {
+            pointerX = e.touches[0].clientX;
+            pointerY = e.touches[0].clientY;
+            hasPointer = true;
+            lastMoveAt = performance.now();
+          }
+        }, { passive: true });
+
+        mount('heroZeroEyes', 136);
+        mount('vicZeroEyes', 104);
+        scheduleNextBlink();
+        requestAnimationFrame(updateFrame);
+
+        return {
+          blink: () => triggerBlink(false),
+          startAwakenSequence: () => {
+            awakenStartAt = performance.now();
+            if (blinkTimer) clearTimeout(blinkTimer);
+            // First spontaneous blink ~1.2s after eyes finish slowly opening (~2.7s total)
+            blinkTimer = setTimeout(() => {
+              if (state.completed) triggerBlink(false);
+              scheduleNextBlink();
+            }, 2700);
+          },
+          isAwakening: () => awakenStartAt >= 0,
+          wasRecentlyPoked: () => (performance.now() - lastPokeAt) < 4000,
+          resetWhispers: () => {
+            pokeCount = 0;
+            awakenStartAt = -1;
+            document.getElementById('victorySub').textContent = '从 999,999,999 到 00。外壳已尽数褪去，你以唯一之身苏醒。';
+          },
+          hasWhisper: () => pokeCount > 0
+        };
+      })();
+
+      /* =====================================================================
+         10. MODAL & EVENT BINDINGS
+      ===================================================================== */
+      function openModeModal(allowClose = true) {
+        const cSlot = peekSlot('compact');
+        const iSlot = peekSlot('idle');
+        document.getElementById('compactSlotMeta').textContent = cSlot
+          ? `当前进度: ${formatInt(cSlot.id)} · 已耗时 ${formatDuration(cSlot.elapsedSec)}`
+          : '预计通关: 15~30 分钟 · 独立存档';
+        document.getElementById('idleSlotMeta').textContent = iSlot
+          ? `当前进度: ${formatInt(iSlot.id)} · 已耗时 ${formatDuration(iSlot.elapsedSec)}`
+          : '预计通关: 2~4 小时 · 支持 24h 离线收益';
+
+        const idleUnlocked = meta.compactCleared || meta.idleUnlockedFree || !!iSlot;
+        document.getElementById('idleLockBadge').textContent = meta.compactCleared
+          ? '已解锁 · 先驱者 +25%'
+          : (idleUnlocked ? '已自由解锁' : '建议先通紧凑版');
+        document.getElementById('btnStartIdle').textContent = idleUnlocked ? '启动深度放置协议' : '需先通关紧凑协议';
+        document.getElementById('btnStartIdle').disabled = !idleUnlocked;
+        document.getElementById('btnBypassIdle').style.display = idleUnlocked ? 'none' : 'block';
+        document.getElementById('btnCloseModeModal').style.display = allowClose ? 'inline-block' : 'none';
+        document.getElementById('modalMode').classList.add('open');
+      }
+
+      function updateStickyVisibility() {
+        const hud = document.getElementById('stickyHud');
+        const hero = document.getElementById('heroCard');
+        if (!hud || !hero) return;
+        const hideForEnd = state.id <= 99 || state.completed;
+        const scrolledPastHero = hero.getBoundingClientRect().bottom < -8;
+        const shouldShow = !hideForEnd && scrolledPastHero;
+        hud.classList.toggle('visible', shouldShow);
+        hud.setAttribute('aria-hidden', shouldShow ? 'false' : 'true');
+      }
+
+      window.addEventListener('scroll', updateStickyVisibility, { passive: true });
+      document.getElementById('btnStickyOverwrite').addEventListener('click', handleManualOverwrite);
+      document.getElementById('btnOverwrite').addEventListener('click', handleManualOverwrite);
+
+      document.getElementById('buyToggle').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-mult]');
+        if (!btn) return;
+        const m = btn.dataset.mult;
+        state.buyMult = m === 'max' ? 'max' : Number(m);
+        document.querySelectorAll('#buyToggle button').forEach(b => b.classList.toggle('active', b === btn));
+        renderModules();
+      });
+
+      document.getElementById('moduleList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-buy-mod]');
+        if (btn) buyModule(btn.dataset.buyMod);
+      });
+
+      document.getElementById('protocolList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-fire-proto]');
+        if (btn) triggerProtocol(btn.dataset.fireProto);
+      });
+
+      document.getElementById('kernelList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-buy-kernel]');
+        if (btn) buyKernelUpgrade(btn.dataset.buyKernel);
+      });
+
+      document.getElementById('purgeList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-purge-step]');
+        if (btn) executeSelfPurge(btn.dataset.purgeStep);
+      });
+
+      document.getElementById('btnReboot').addEventListener('click', triggerReboot);
+
+      document.getElementById('btnAudio').addEventListener('click', () => {
+        meta.soundOn = !meta.soundOn;
+        saveMeta();
+        renderAll();
+      });
+
+      document.getElementById('btnFx').addEventListener('click', () => {
+        meta.fxOn = !meta.fxOn;
+        saveMeta();
+        renderAll();
+      });
+
+      document.getElementById('btnModeModal').addEventListener('click', () => {
+        saveGame();
+        openModeModal(true);
+      });
+
+      document.getElementById('btnStartCompact').addEventListener('click', () => {
+        document.getElementById('modalMode').classList.remove('open');
+        if (state.mode !== 'compact') loadMode('compact');
+      });
+
+      document.getElementById('btnStartIdle').addEventListener('click', () => {
+        document.getElementById('modalMode').classList.remove('open');
+        if (state.mode !== 'idle') loadMode('idle');
+      });
+
+      document.getElementById('btnBypassIdle').addEventListener('click', () => {
+        meta.idleUnlockedFree = true;
+        saveMeta();
+        document.getElementById('modalMode').classList.remove('open');
+        loadMode('idle');
+        showToast('已覆写访问权限，进入深度放置协议');
+      });
+
+      document.getElementById('btnCloseModeModal').addEventListener('click', () => {
+        document.getElementById('modalMode').classList.remove('open');
+      });
+
+      document.getElementById('btnSettings').addEventListener('click', () => {
+        document.getElementById('saveCodeArea').value = encodeSave();
+        document.getElementById('modalSettings').classList.add('open');
+      });
+
+      document.getElementById('btnCloseSettings').addEventListener('click', () => {
+        document.getElementById('modalSettings').classList.remove('open');
+      });
+
+      document.getElementById('btnExportSave').addEventListener('click', () => {
+        document.getElementById('saveCodeArea').value = encodeSave();
+        showToast('已刷新最新存档码');
+      });
+
+      document.getElementById('btnCopySave').addEventListener('click', () => {
+        const txt = document.getElementById('saveCodeArea').value;
+        navigator.clipboard?.writeText(txt).then(() => showToast('存档码已复制到剪贴板')).catch(() => showToast('请手动全选复制'));
+      });
+
+      document.getElementById('btnImportSave').addEventListener('click', () => {
+        const txt = document.getElementById('saveCodeArea').value;
+        if (importSave(txt)) document.getElementById('modalSettings').classList.remove('open');
+      });
+
+      document.getElementById('btnHardReset').addEventListener('click', () => {
+        if (!confirm(`确认重置【${getModeCfg().name}】的当前进度吗？其他协议存档不受影响。`)) return;
+        if (victoryTimer) { clearTimeout(victoryTimer); victoryTimer = null; }
+        if (awakeningRevealTimer) { clearTimeout(awakeningRevealTimer); awakeningRevealTimer = null; }
+        state = createFreshState(state.mode);
+        lastRenderedTheme = null;
+        ZeroEyes.resetWhispers();
+        saveGame();
+        renderAll(true);
+        document.getElementById('modalSettings').classList.remove('open');
+        showToast('当前协议进度已重置为 999,999,999');
+      });
+
+      document.getElementById('btnCloseOffline').addEventListener('click', () => {
+        document.getElementById('modalOffline').classList.remove('open');
+      });
+
+      document.getElementById('btnVicIdle').addEventListener('click', () => {
+        document.getElementById('modalVictory').classList.remove('open');
+        loadMode('idle');
+      });
+
+      document.getElementById('btnVicCopy').addEventListener('click', () => {
+        const badge = `PROTOCOL // 00 通关认证\n999,999,999 → 00\n协议: ${getModeCfg().name} | 耗时: ${formatDuration(state.elapsedSec)} | 压缩: ${state.reboots}次`;
+        navigator.clipboard?.writeText(badge).then(() => showToast('通关战报已复制')).catch(() => showToast('复制失败，请手动截图'));
+      });
+
+      document.getElementById('btnVicReplay').addEventListener('click', () => {
+        document.getElementById('modalVictory').classList.remove('open');
+        if (victoryTimer) { clearTimeout(victoryTimer); victoryTimer = null; }
+        if (awakeningRevealTimer) { clearTimeout(awakeningRevealTimer); awakeningRevealTimer = null; }
+        state = createFreshState(state.mode);
+        lastRenderedTheme = null;
+        ZeroEyes.resetWhispers();
+        saveGame();
+        renderAll(true);
+      });
+
+      document.getElementById('btnVicHide').addEventListener('click', () => {
+        document.getElementById('modalVictory').classList.remove('open');
+        ZeroEyes.blink();
+      });
+
+      document.getElementById('btnShowCert').addEventListener('click', () => {
+        if (state.completed) openVictoryModal();
+      });
+
+      // Keyboard shortcuts (Space hold strictly limited to 4/s; prevent scroll & focused-button misfire)
+      let spaceIsDown = false;
+      let lastSpaceRepeatAt = 0;
+      let lastManualKeyAt = 0;
+      window.addEventListener('keydown', (e) => {
+        if (e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT')) return;
+        if (document.querySelector('.modal-backdrop.open')) return;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          // Release button focus so Space never hijacks/re-clicks upgrade buttons
+          if (document.activeElement && document.activeElement.tagName === 'BUTTON') {
+            document.activeElement.blur();
+          }
+          // Block accidental Space scrolling in Ring 0 while waiting for purge clicks
+          if (state.id <= 99 && !(state.id <= 1 && state.purgedSteps.length >= PURGE_STEPS.length)) return;
+          const now = performance.now();
+          if (e.repeat || spaceIsDown) {
+            if (now - lastSpaceRepeatAt < 250) return;
+            lastSpaceRepeatAt = now;
+          } else {
+            spaceIsDown = true;
+            if (now - lastManualKeyAt < 90) return;
+            lastManualKeyAt = now;
+            lastSpaceRepeatAt = now;
+          }
+          handleManualOverwrite();
+        } else if (e.code === 'Enter' && state.id <= 1 && state.purgedSteps.length >= PURGE_STEPS.length) {
+          e.preventDefault();
+          handleManualOverwrite();
+        } else if (e.key === '1') {
+          if (!e.repeat) triggerProtocol('half');
+        } else if (e.key === '2') {
+          if (!e.repeat) triggerProtocol('hexCollapse');
+        } else if (e.key === '3') {
+          if (!e.repeat) triggerProtocol('sqrtStrike');
+        }
+      });
+
+      window.addEventListener('keypress', (e) => {
+        if ((e.code === 'Space' || e.key === ' ') && !(e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT'))) {
+          e.preventDefault();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+          spaceIsDown = false;
+          if (!(e.target && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT'))) {
+            e.preventDefault();
+          }
+        }
+      });
+
+      window.addEventListener('blur', () => { spaceIsDown = false; });
+
+      /* =====================================================================
+         11. BOOTSTRAP
+      ===================================================================== */
+      resizeCanvas();
+      window.addEventListener('resize', resizeCanvas);
+      requestAnimationFrame(drawCanvas);
+
+      if (meta.lastMode && peekSlot(meta.lastMode)) {
+        loadMode(meta.lastMode);
+      } else {
+        loadMode('compact');
+        openModeModal(false);
+      }
+
+      // Main 10Hz Simulation Tick + 2s Auto-Save
+      let lastLoopTs = performance.now();
+      let saveAccum = 0;
+
+      setInterval(() => {
+        const now = performance.now();
+        const dt = Math.min(0.5, (now - lastLoopTs) / 1000);
+        lastLoopTs = now;
+
+        const bootWaiting = document.getElementById('modalMode').classList.contains('open') && state.clicks === 0 && state.totalHex === 0;
+        if (!bootWaiting) {
+          stepSimulation(dt, false);
+        }
+        renderDynamic();
+        applyThemeAndPurgeState();
+
+        saveAccum += dt;
+        if (saveAccum >= 2.0) {
+          saveAccum = 0;
+          saveGame();
+        }
+      }, 100);
+
+      window.addEventListener('beforeunload', saveGame);
+    })();
+  </script>
+</body>
+</html>
